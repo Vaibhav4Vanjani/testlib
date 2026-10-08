@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../../services/api.client';
 import { useAuthStore } from '../../store/authStore';
 import { Modal } from '../../components/UI/Modal';
-import { LogIn, Eye, EyeOff } from 'lucide-react';
+import { LogIn, ArrowRight, Eye, EyeOff } from 'lucide-react';
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
@@ -63,6 +63,12 @@ export const Login: React.FC = () => {
     }
   };
 
+  const fillDemo = (demoPhone: string, demoRoleLabel: string) => {
+    setPhone(demoPhone);
+    setPassword('Password123');
+    setErrorMessage(`Selected ${demoRoleLabel} credentials. Click Sign In.`);
+  };
+
   return (
     <div
       style={{
@@ -103,9 +109,9 @@ export const Login: React.FC = () => {
         {errorMessage && (
           <div
             style={{
-              backgroundColor: '#FEF2F2',
-              border: '1px solid #FCA5A5',
-              color: '#991B1B',
+              backgroundColor: errorMessage.includes('Selected') ? '#EEF2FF' : '#FEF2F2',
+              border: `1px solid ${errorMessage.includes('Selected') ? '#C7D2FE' : '#FCA5A5'}`,
+              color: errorMessage.includes('Selected') ? '#3730A3' : '#991B1B',
               padding: '12px',
               borderRadius: '8px',
               fontSize: '13px',
@@ -185,6 +191,22 @@ export const Login: React.FC = () => {
             )}
           </button>
         </form>
+
+        {/* DEMO ACCELERATORS */}
+        <div style={{ marginTop: '28px', paddingTop: '20px', borderTop: '1px solid #E2E8F0' }}>
+          <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748B', marginBottom: '10px' }}>
+            ⚡ Fast Demo Login Preset:
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ width: '100%', justifyContent: 'space-between', fontSize: '12px', padding: '10px 14px' }}
+            onClick={() => fillDemo('8888888888', 'Local Admin')}
+          >
+            <span> Admin (8888888888)</span>
+            <ArrowRight size={14} />
+          </button>
+        </div>
       </div>
 
       {/* MULTI-LIBRARY SELECTION MODAL */}
