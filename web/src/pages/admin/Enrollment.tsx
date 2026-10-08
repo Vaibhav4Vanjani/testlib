@@ -1,13 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiRequest } from '../../services/api.client';
-import { HOURLY_TIME_SLOTS, getValidToTimeSlots, calculateSlotDurationHours, calculateSlotPricing, validateMonths, parseTimeToHourNum } from '../../utils/timeSlots';
+import { HOURLY_TIME_SLOTS, getValidToTimeSlots, calculateSlotDurationHours, calculateSlotPricing, parseTimeToHourNum } from '../../utils/timeSlots';
 import { SeatGrid, type ISeat } from '../../components/UI/SeatGrid';
 import { LockerGrid, type ILocker } from '../../components/UI/LockerGrid';
 import { Modal } from '../../components/UI/Modal';
 import { UserPlus, Upload, Copy, Calculator, Tag, AlertTriangle } from 'lucide-react';
-import { formatDate, addMonths } from '../../utils/dates';
+import { formatDate, addMonths, calculateExactMonthsAndDays } from '../../utils/dates';
+import { useToast } from '../../components/UI/Toast';
+import { SpinnerOverlay } from '../../components/UI/Spinner';
 
 export const AdminEnrollment: React.FC = () => {
+  const toast = useToast();
   const today = useMemo(() => new Date(), []);
   const defaultToDate = useMemo(() => addMonths(today, 1), [today]);
 
@@ -83,7 +86,18 @@ export const AdminEnrollment: React.FC = () => {
       }
     }
   };
-  const months = '1';
+
+  const membershipDuration = useMemo(() => {
+    if (!dateValidation.isValid || !fromDate || !toDate) {
+      return { months: 1, days: 0, totalMonthFactor: 1, durationLabel: '1 Month' };
+    }
+    return calculateExactMonthsAndDays(fromDate, toDate);
+  }, [fromDate, toDate, dateValidation.isValid]);
+
+  const monthVal = useMemo(() => {
+    const factor = membershipDuration.totalMonthFactor > 0 ? membershipDuration.totalMonthFactor : 1;
+    return { isValid: true, parsed: factor, errorMsg: undefined as string | undefined };
+  }, [membershipDuration]);
 
   // Time Slot Selection
   const [fromTime, setFromTime] = useState('06:00');
@@ -161,7 +175,7 @@ export const AdminEnrollment: React.FC = () => {
 
   const handleApplyReferral = async () => {
     if (!referredByCode.trim()) {
-      alert('Please enter a referral code');
+      toast.warning('Please enter a referral code');
       return;
     }
     setValidatingReferral(true);
@@ -173,14 +187,14 @@ export const AdminEnrollment: React.FC = () => {
           discountAmount: res.data.discountAmount,
           referrerName: res.data.referrerName,
         });
-        alert(`Referral Coupon Applied! 🎉 ₹${res.data.discountAmount} discount applied.`);
+        toast.success(`Referral Coupon Applied! 🎉 ₹${res.data.discountAmount} discount applied.`);
       } else {
         setAppliedReferral(null);
-        alert(res.error?.message || 'Invalid referral code');
+        toast.error(res.error?.message || 'Invalid referral code');
       }
     } catch (err: any) {
       setAppliedReferral(null);
-      alert(err.message || 'Error validating referral');
+      toast.error(err.message || 'Error validating referral');
     } finally {
       setValidatingReferral(false);
     }
@@ -190,7 +204,6 @@ export const AdminEnrollment: React.FC = () => {
   const selectedLockerObj = useMemo(() => lockers.find((l) => l._id === selectedLockerId), [lockers, selectedLockerId]);
 
   const slotHours = useMemo(() => calculateSlotDurationHours(fromTime, toTime), [fromTime, toTime]);
-  const monthVal = useMemo(() => validateMonths(months), [months]);
 
   const rawPricing = useMemo(() => {
     return calculateSlotPricing(
@@ -219,27 +232,27 @@ export const AdminEnrollment: React.FC = () => {
   const handleEnrollStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName || !phone) {
-      alert('Student Full Name and Phone Number are required.');
+      toast.error('Student Full Name and Phone Number are required.');
       return;
     }
 
     if (phone.length !== 10) {
-      alert('Phone Number must be exactly 10 digits.');
+      toast.error('Phone Number must be exactly 10 digits.');
       return;
     }
 
-    if (aadharNumber && aadharNumber.length !== 12) {
-      alert('Aadhar Card Number must be exactly 12 digits.');
+    if (aadharNumber && aadharNumber.trim() && aadharNumber.trim().length !== 12) {
+      toast.error('Aadhar Card Number must be exactly 12 digits (or leave blank).');
       return;
     }
 
     if (!dateValidation.isValid) {
-      alert(dateValidation.errorMsg || 'Please select valid membership dates.');
+      toast.error(dateValidation.errorMsg || 'Please select valid membership dates.');
       return;
     }
 
     if (!monthVal.isValid) {
-      alert(monthVal.errorMsg || 'Invalid months value.');
+      toast.error(monthVal.errorMsg || 'Invalid months value.');
       return;
     }
 
@@ -249,13 +262,16 @@ export const AdminEnrollment: React.FC = () => {
       const formData = new FormData();
       formData.append('fullName', fullName);
       formData.append('phone', phone);
-      formData.append('aadharNumber', aadharNumber);
+      if (aadharNumber && aadharNumber.trim()) {
+        formData.append('aadharNumber', aadharNumber.trim());
+      }
       formData.append('fromDate', fromDate);
       formData.append('toDate', toDate);
       formData.append('fromTime', fromTime);
       formData.append('toTime', toTime);
       formData.append('months', String(monthVal.parsed));
       formData.append('paymentMode', paymentMode);
+      formData.append('totalAmount', String(finalTotalFee));
       formData.append('totalFee', String(finalTotalFee));
 
       if (appliedReferral?.code) formData.append('referralCode', appliedReferral.code);
@@ -272,6 +288,7 @@ export const AdminEnrollment: React.FC = () => {
       const res = await apiRequest('/admin/enroll-student', 'POST', formData);
 
       if (res.success && res.data) {
+        toast.success('Student enrolled successfully! 🎉');
         setCreatedCredentialsModal({
           fullName,
           phone,
@@ -294,10 +311,10 @@ export const AdminEnrollment: React.FC = () => {
         // Refetch amenities grid to immediately reflect newly assigned seat & locker
         loadSlotAmenities();
       } else {
-        alert(res.error?.message || 'Failed to enroll student');
+        toast.error(res.error?.message || 'Failed to enroll student');
       }
     } catch (err: any) {
-      alert(err.message || 'Error submitting enrollment');
+      toast.error(err.message || 'Error submitting enrollment');
     } finally {
       setLoading(false);
     }
@@ -305,6 +322,7 @@ export const AdminEnrollment: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <SpinnerOverlay loading={loading} message="Registering Student & Assigning Amenities..." subMessage="Generating secure student credentials" />
       <div>
         <h1 style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A' }}>Enroll New Student</h1>
         <p style={{ fontSize: '14px', color: '#64748B' }}>Register student, assign shift hours, seats, lockers & record fee payment</p>
@@ -547,7 +565,7 @@ export const AdminEnrollment: React.FC = () => {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748B' }}>
-              <span>Base Library Fee:</span>
+              <span>Base Library Fee ({membershipDuration.durationLabel}):</span>
               <span>₹{rawPricing.libraryCharge}</span>
             </div>
 
@@ -619,7 +637,7 @@ export const AdminEnrollment: React.FC = () => {
               onClick={() => {
                 const info = `Name: ${createdCredentialsModal.fullName}\nPhone: ${createdCredentialsModal.phone}\nPassword: ${createdCredentialsModal.password}`;
                 navigator.clipboard.writeText(info);
-                alert('Student login credentials copied to clipboard!');
+                toast.success('Student credentials copied to clipboard!');
               }}
             >
               <Copy size={16} /> Copy Credentials

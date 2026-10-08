@@ -8,7 +8,10 @@ const enrollStudentSchema = z
   .object({
     fullName: z.string().trim().min(2, 'Full name must be at least 2 characters'),
     phone: z.string().trim().regex(/^\d{10}$/, 'Phone number must be exactly 10 numeric digits'),
-    aadharNumber: z.string().trim().regex(/^\d{12}$/, 'Aadhar Card number must be exactly 12 numeric digits'),
+    aadharNumber: z.union([z.string(), z.undefined(), z.null()])
+      .optional()
+      .transform((val) => (val && typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined))
+      .refine((val) => !val || /^\d{12}$/.test(val), { message: 'Aadhar Card number must be exactly 12 numeric digits' }),
     fromDate: z.string().refine((val) => val && !isNaN(Date.parse(val)), { message: 'Valid From Date is required' }),
     toDate: z.string().refine((val) => val && !isNaN(Date.parse(val)), { message: 'Valid To Date is required' }),
     fromTime: z.string().optional(),
@@ -20,6 +23,8 @@ const enrollStudentSchema = z
     referredBy: z.string().optional(),
     paymentMethod: z.enum(['CASH', 'UPI', 'CARD', 'ONLINE_GATEWAY', 'MANUAL_QR']).optional().default('CASH'),
     totalAmount: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
+    totalFee: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
+    months: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
     dailyHours: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : 12),
   })
   .refine(

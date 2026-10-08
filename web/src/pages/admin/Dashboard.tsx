@@ -721,7 +721,7 @@ export const AdminDashboard: React.FC = () => {
               <div><strong>Amount:</strong> ₹{selectedPayment.amount}</div>
               <div><strong>UTR Reference:</strong> {selectedPayment.utrNumber || 'N/A'}</div>
               <div><strong>Payment Type:</strong> {selectedPayment.paymentType}</div>
-              <div><strong>Requested Duration:</strong> {selectedPayment.months || 1} Month(s)</div>
+              <div><strong>Requested Duration:</strong> {typeof selectedPayment.months === 'number' && selectedPayment.months % 1 !== 0 ? selectedPayment.months.toFixed(2) : (selectedPayment.months || 1)} Month(s)</div>
             </div>
 
             {selectedPayment.proofFile && (

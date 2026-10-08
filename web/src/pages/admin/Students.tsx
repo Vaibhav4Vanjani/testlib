@@ -983,7 +983,7 @@ export const AdminStudents: React.FC = () => {
 
                         <div style={{ fontSize: '13px', color: '#475569', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                           <span>💳 <strong>Method:</strong> {pay.paymentMethod || 'Cash'}</span>
-                          <span>📦 <strong>Type:</strong> {pay.paymentType || 'MEMBERSHIP'} {pay.months ? `(${pay.months} mo)` : ''}</span>
+                          <span>📦 <strong>Type:</strong> {pay.paymentType || 'MEMBERSHIP'} {pay.months ? `(${typeof pay.months === 'number' && pay.months % 1 !== 0 ? pay.months.toFixed(2) : pay.months} mo)` : ''}</span>
                           {pay.utrNumber ? <span>🔢 <strong>UTR:</strong> {pay.utrNumber}</span> : null}
                           {pay.fromTime && pay.toTime ? <span>⏰ <strong>Shift:</strong> {formatShiftTiming(pay.fromTime, pay.toTime)}</span> : null}
                         </div>

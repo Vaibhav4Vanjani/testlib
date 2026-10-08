@@ -202,7 +202,7 @@ export const AdminPaymentApprovals: React.FC = () => {
                       </td>
 
                       <td style={{ fontSize: '12px', color: '#475569' }}>
-                        {p.fromTime && p.toTime ? `${p.fromTime} - ${p.toTime}` : 'Full Day'} ({p.months || 1} mo)
+                        {p.fromTime && p.toTime ? `${p.fromTime} - ${p.toTime}` : 'Full Day'} ({typeof p.months === 'number' && p.months % 1 !== 0 ? p.months.toFixed(2) : (p.months || 1)} mo)
                       </td>
 
                       <td style={{ fontSize: '12px', color: '#64748B' }}>{new Date(p.createdAt).toLocaleDateString()}</td>

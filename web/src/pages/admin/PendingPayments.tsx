@@ -5,8 +5,10 @@ import { Link } from 'react-router-dom';
 import { Lightbox } from '../../components/UI/Lightbox';
 import { Modal } from '../../components/UI/Modal';
 import { getFullImageUrl } from '../../constants/config';
+import { useToast } from '../../components/UI/Toast';
 
 export const AdminPendingPayments: React.FC = () => {
+  const toast = useToast();
   const [dueList, setDueList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
@@ -22,6 +24,7 @@ export const AdminPendingPayments: React.FC = () => {
         const now = new Date();
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
         const filtered = (res.data || []).filter((s: any) => {
+          if (s.membershipStatus === 'INACTIVE' || s.status === 'INACTIVE') return false;
           if (!s.dueDate) return false;
           return new Date(s.dueDate).getTime() < startOfToday.getTime();
         });
@@ -45,14 +48,14 @@ export const AdminPendingPayments: React.FC = () => {
     try {
       const res = await apiRequest(`/admin/students/${studentId}/status`, 'PATCH', { status: 'INACTIVE' });
       if (res.success) {
-        alert(`Student "${selectedInactiveStudent.studentName || selectedInactiveStudent.fullName || 'Account'}" marked as INACTIVE successfully.`);
+        toast.success(`Student "${selectedInactiveStudent.studentName || selectedInactiveStudent.fullName || 'Account'}" marked as INACTIVE successfully.`);
         setSelectedInactiveStudent(null);
         fetchDuePayments();
       } else {
-        alert(res.error?.message || 'Failed to mark student as inactive');
+        toast.error(res.error?.message || 'Failed to mark student as inactive');
       }
     } catch (err: any) {
-      alert(err.message || 'Error marking student as inactive');
+      toast.error(err.message || 'Error marking student as inactive');
     } finally {
       setInactivatingId(null);
     }

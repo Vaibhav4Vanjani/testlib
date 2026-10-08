@@ -23,6 +23,13 @@ export const errorHandler = (
     return ApiResponse.error(res, `${field} already exists.`, 409, 'DUPLICATE_KEY_ERROR');
   }
 
+  // Handle Zod Validation Errors
+  if (err.name === 'ZodError' || Array.isArray((err as any).issues)) {
+    const issues = (err as any).issues || [];
+    const firstIssueMsg = issues[0]?.message || 'Validation error occurred.';
+    return ApiResponse.error(res, firstIssueMsg, 400, 'VALIDATION_ERROR');
+  }
+
   // Handle Mongoose CastError / ValidationError
   if (err.name === 'ValidationError') {
     return ApiResponse.error(res, err.message, 400, 'VALIDATION_ERROR');

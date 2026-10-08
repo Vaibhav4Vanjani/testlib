@@ -341,10 +341,14 @@ export class PaymentService {
     const { AdminService } = await import('./admin.service');
     const paymentMaster = await AdminService.getPaymentMaster(libraryId);
 
-    const students = await StudentProfile.find({ libraryId })
+    const { MembershipStatus } = require('../constants/statusEnums');
+    const students = await StudentProfile.find({
+      libraryId,
+      membershipStatus: { $ne: MembershipStatus.INACTIVE },
+    })
       .populate({
         path: 'userId',
-        select: 'fullName phone email profilePicture',
+        select: 'fullName phone email profilePicture isActive',
       })
       .lean();
 
@@ -355,6 +359,9 @@ export class PaymentService {
     const dueStudents: any[] = [];
 
     for (const s of students) {
+      if (s.membershipStatus === MembershipStatus.INACTIVE || (s.userId as any)?.isActive === false) {
+        continue;
+      }
       const expiresAt = s.membershipExpiresAt ? new Date(s.membershipExpiresAt) : (s.toDate ? new Date(s.toDate) : null);
       
       // Strict rule: Student appears in Pending Payment ONLY if Due Date < Today's Date (strictly past due)

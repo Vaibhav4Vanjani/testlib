@@ -705,7 +705,7 @@ export const AdminLockerMaster: React.FC = () => {
           </div>
           <div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
-              Total Lockers
+              Total Lockers (On This Floor)
             </div>
             <div style={{ fontSize: '24px', fontWeight: 800, color: '#0F172A' }}>{totalLockersCount}</div>
           </div>
@@ -728,7 +728,7 @@ export const AdminLockerMaster: React.FC = () => {
           </div>
           <div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
-              Available Lockers
+              Available Lockers (On This Floor)
             </div>
             <div style={{ fontSize: '24px', fontWeight: 800, color: '#166534' }}>{availableLockersCount}</div>
           </div>
@@ -751,7 +751,7 @@ export const AdminLockerMaster: React.FC = () => {
           </div>
           <div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
-              Occupied Lockers
+              Occupied Lockers (On This Floor)
             </div>
             <div style={{ fontSize: '24px', fontWeight: 800, color: '#D97706' }}>{occupiedLockersCount}</div>
           </div>

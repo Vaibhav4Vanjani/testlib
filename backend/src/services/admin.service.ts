@@ -624,7 +624,7 @@ export class AdminService {
         paymentMethod: PaymentMethod.CASH,
         paymentType: PaymentType.COMBINED,
         status: PaymentStatus.APPROVED,
-        months: Math.max(1, Math.round(totalMonthFactor)),
+        months: totalMonthFactor > 0 ? Number(totalMonthFactor.toFixed(2)) : 1,
         fromTime,
         toTime,
         targetSeatId: profile.currentSeatId || undefined,
@@ -2088,7 +2088,9 @@ export class AdminService {
     }
 
     const { fullMonths, partialDays, monthFactor } = AdminService.calculateCalendarMonthFactor(startAt, expiresAt);
-    const monthsCount = Math.max(1, fullMonths + (partialDays > 0 ? 1 : 0));
+    const exactMonthFactor = monthFactor > 0 ? Number(monthFactor.toFixed(4)) : 1;
+    const storedMonths = monthFactor > 0 ? Number(monthFactor.toFixed(2)) : 1;
+    const monthsCount = storedMonths;
 
     // Time-slot Overlapping Capacity & Availability Check
     const capacity = await AdminService.checkTimeSlotCapacity(libraryId, startAt, expiresAt, fromTime, toTime);
@@ -2162,13 +2164,13 @@ export class AdminService {
     const { subtotal } = AdminService.calculateTimeSlotFee(
       master,
       calculatedHours,
-      monthsCount,
+      exactMonthFactor,
       !!effectiveSeatId,
       !!effectiveLockerId
     );
     const calculatedTotal = subtotal;
 
-    let finalAmount = payload.totalAmount;
+    let finalAmount = payload.totalAmount || (payload as any).totalFee;
     if (finalAmount === undefined || finalAmount === null || isNaN(Number(finalAmount))) {
       finalAmount = Math.max(0, calculatedTotal - referralDiscount);
     }
@@ -2248,7 +2250,7 @@ export class AdminService {
         toDate: expiresAt,
         fromTime,
         toTime,
-        monthsCount,
+        monthsCount: storedMonths,
         membershipStatus: MembershipStatus.ACTIVE,
         membershipExpiresAt: expiresAt,
         referralCode,
@@ -2263,7 +2265,7 @@ export class AdminService {
       profile.toDate = expiresAt;
       profile.fromTime = fromTime;
       profile.toTime = toTime;
-      profile.monthsCount = monthsCount;
+      profile.monthsCount = storedMonths;
       if (referrerStudentProfile) profile.referredByStudentId = referrerStudentProfile._id;
       if (payload.aadharNumber) profile.aadharNumber = payload.aadharNumber;
       if (payload.profilePicturePath) profile.profilePicture = payload.profilePicturePath;
@@ -2350,7 +2352,7 @@ export class AdminService {
       targetSeatId: payload.seatId as any,
       targetLockerId: payload.lockerId as any,
       hours: calculatedHours,
-      months: monthsCount,
+      months: storedMonths,
       fromTime,
       toTime,
       billingCycleStart: startAt,

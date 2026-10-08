@@ -43,6 +43,8 @@ import { StudentLockers } from './pages/student/Lockers';
 import { StudentPayments } from './pages/student/Payments';
 import { StudentReferral } from './pages/student/Referral';
 
+import { ToastProvider } from './components/UI/Toast';
+
 function RootRedirect() {
   const { user, isAuthenticated, isLoading } = useAuthStore();
 
@@ -97,7 +99,8 @@ export function App() {
   }, [checkAuth]);
 
   return (
-    <BrowserRouter>
+    <ToastProvider>
+      <BrowserRouter>
       <Routes>
         {/* PUBLIC ROUTE */}
         <Route path="/login" element={<Login />} />
@@ -173,7 +176,8 @@ export function App() {
         {/* CATCH ALL */}
         <Route path="*" element={<RootRedirect />} />
       </Routes>
-    </BrowserRouter>
+      </BrowserRouter>
+    </ToastProvider>
   );
 }
 
