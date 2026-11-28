@@ -13,11 +13,6 @@
     "updates": {
       "enabled": false
     },
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0F172A"
-    },
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -32,12 +27,18 @@
       "permissions": [
         "CAMERA"
       ],
-      "package": "com.nextlib.app",
-      "usesCleartextTraffic": true
+      "package": "com.nextlib.app"
     },
-    "jsEngine": "hermes",
     "plugins": [
       "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0F172A"
+        }
+      ],
       [
         "expo-camera",
         {

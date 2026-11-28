@@ -14,12 +14,20 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
+import { useAuthStore } from '../../src/store/authStore';
+import { ReceiptModal, type IReceiptData } from '../../src/components/ReceiptModal';
+import {
+  formatDate,
+  formatDisplayDate,
+  addMonths,
+  calculateExactMonthsAndDays,
+} from '../../src/utils/dates';
 import * as Clipboard from 'expo-clipboard';
 
 import {
@@ -69,28 +77,9 @@ const MONTH_NAMES = [
 
 const WEEKDAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-function formatDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function formatDisplayDate(dateStr: string): string {
-  const parts = dateStr.trim().split('-').map(Number);
-  if (parts.length !== 3) return dateStr;
-  const d = new Date(parts[0], parts[1] - 1, parts[2]);
-  if (isNaN(d.getTime())) return dateStr;
-  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
-}
-
-function addMonths(date: Date, months: number): Date {
-  const d = new Date(date);
-  d.setMonth(d.getMonth() + months);
-  return d;
-}
-
 export default function EnrollmentScreen() {
+  const router = useRouter();
+  const { user } = useAuthStore();
   const today = useMemo(() => new Date(), []);
   const todayMidnight = useMemo(() => {
     return new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -153,6 +142,9 @@ export default function EnrollmentScreen() {
   } | null>(null);
   const [showCredentialsModal, setShowCredentialsModal] = useState(false);
   const [copiedState, setCopiedState] = useState<'NONE' | 'ALL' | 'EMAIL' | 'PASSWORD'>('NONE');
+  const [receiptData, setReceiptData] = useState<IReceiptData | null>(null);
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [libraryInfo, setLibraryInfo] = useState<any>(null);
 
   const copyToClipboard = async (text: string): Promise<boolean> => {
     try {
@@ -271,64 +263,50 @@ export default function EnrollmentScreen() {
     if (fromParts.length !== 3) return addMonths(todayMidnight, 1);
     const from = new Date(fromParts[0], fromParts[1] - 1, fromParts[2]);
     if (isNaN(from.getTime())) return addMonths(todayMidnight, 1);
-    const minTo = new Date(from);
-    minTo.setMonth(minTo.getMonth() + 1);
-    return minTo;
+    return addMonths(from, 1);
   }, [fromDate, todayMidnight]);
 
   // Duration & Validation Logic
-  const { diffDays, monthsFactor, isDurationValid, durationErrorMsg } = useMemo(() => {
+  const { diffDays, monthsFactor, durationLabel, isDurationValid, durationErrorMsg } = useMemo(() => {
     const fromParts = fromDate.trim().split('-').map(Number);
     const toParts = toDate.trim().split('-').map(Number);
 
     if (fromParts.length !== 3 || toParts.length !== 3) {
-      return { diffDays: 0, monthsFactor: 0, isDurationValid: false, durationErrorMsg: 'Please select valid dates.' };
+      return { diffDays: 0, monthsFactor: 0, durationLabel: '0 Month(s)', isDurationValid: false, durationErrorMsg: 'Please select valid dates.' };
     }
 
     const from = new Date(fromParts[0], fromParts[1] - 1, fromParts[2]);
     const to = new Date(toParts[0], toParts[1] - 1, toParts[2]);
 
     if (isNaN(from.getTime()) || isNaN(to.getTime())) {
-      return { diffDays: 0, monthsFactor: 0, isDurationValid: false, durationErrorMsg: 'Please select valid From Date and To Date.' };
+      return { diffDays: 0, monthsFactor: 0, durationLabel: '0 Month(s)', isDurationValid: false, durationErrorMsg: 'Please select valid From Date and To Date.' };
     }
 
     if (from < todayMidnight) {
-      return { diffDays: 0, monthsFactor: 0, isDurationValid: false, durationErrorMsg: 'From Date cannot be in the past.' };
+      return { diffDays: 0, monthsFactor: 0, durationLabel: '0 Month(s)', isDurationValid: false, durationErrorMsg: 'From Date cannot be in the past.' };
     }
 
     if (to < minAllowedToDate) {
       return {
         diffDays: 0,
         monthsFactor: 0,
+        durationLabel: '0 Month(s)',
         isDurationValid: false,
         durationErrorMsg: 'To Date must be at least 1 month after From Date.',
       };
     }
 
-    const d1 = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-    const d2 = new Date(to.getFullYear(), to.getMonth(), to.getDate());
-
-    let fullMonths = 0;
-    let cursor = new Date(d1);
-
-    while (true) {
-      const nextMonth = new Date(cursor);
-      nextMonth.setMonth(nextMonth.getMonth() + 1);
-      if (nextMonth <= d2) {
-        fullMonths++;
-        cursor = nextMonth;
-      } else {
-        break;
-      }
-    }
-
-    const remainingTime = d2.getTime() - cursor.getTime();
-    const partialDays = Math.max(0, Math.round(remainingTime / (1000 * 60 * 60 * 24)));
-    const factor = Number((fullMonths + partialDays / 30).toFixed(4));
+    const exact = calculateExactMonthsAndDays(fromDate, toDate);
     const timeDiff = Math.abs(to.getTime() - from.getTime());
     const days = Math.max(30, Math.ceil(timeDiff / (1000 * 60 * 60 * 24)));
 
-    return { diffDays: days, monthsFactor: factor, isDurationValid: true, durationErrorMsg: null };
+    return {
+      diffDays: days,
+      monthsFactor: Number(exact.totalMonthFactor.toFixed(4)),
+      durationLabel: exact.durationLabel,
+      isDurationValid: true,
+      durationErrorMsg: null,
+    };
   }, [fromDate, toDate, todayMidnight, minAllowedToDate]);
 
   // Open Calendar Picker Modal
@@ -378,8 +356,7 @@ export default function EnrollmentScreen() {
     if (datePickerTarget === 'FROM') {
       setFromDate(formatted);
       // Auto-adjust To Date if current To Date becomes invalid (< From Date + 1 month)
-      const newMinTo = new Date(d);
-      newMinTo.setMonth(newMinTo.getMonth() + 1);
+      const newMinTo = addMonths(d, 1);
 
       const toParts = toDate.trim().split('-').map(Number);
       const currentTo = toParts.length === 3 ? new Date(toParts[0], toParts[1] - 1, toParts[2]) : newMinTo;
@@ -416,6 +393,9 @@ export default function EnrollmentScreen() {
       if (res.success && res.data) {
         if (res.data.featureFlags) {
           setFeatureFlags(res.data.featureFlags);
+        }
+        if (res.data.library) {
+          setLibraryInfo(res.data.library);
         }
         setPaymentMaster(res.data.paymentMaster || null);
         setCapacity(res.data.capacity || null);
@@ -589,8 +569,8 @@ export default function EnrollmentScreen() {
     }
 
     const aadharRegex = /^\d{12}$/;
-    if (!aadharRegex.test(aadharNumber.trim())) {
-      Alert.alert('Validation Error', 'Please enter a valid 12-digit Aadhar Card number.');
+    if (aadharNumber.trim() && !aadharRegex.test(aadharNumber.trim())) {
+      Alert.alert('Validation Error', 'Aadhar Card number must be exactly 12 numeric digits (or leave blank).');
       return;
     }
 
@@ -604,14 +584,18 @@ export default function EnrollmentScreen() {
       const formData = new FormData();
       formData.append('fullName', fullName.trim());
       formData.append('phone', phone.trim());
-      formData.append('aadharNumber', aadharNumber.trim());
+      if (aadharNumber.trim()) {
+        formData.append('aadharNumber', aadharNumber.trim());
+      }
       formData.append('fromDate', fromDate.trim());
       formData.append('toDate', toDate.trim());
       formData.append('fromTime', fromTime.trim());
       formData.append('toTime', toTime.trim());
+      formData.append('months', String(monthsFactor));
       formData.append('paymentMethod', paymentMethod);
       formData.append('dailyHours', String(calculatedHours));
       formData.append('totalAmount', String(finalPayableAmount));
+      formData.append('totalFee', String(finalPayableAmount));
 
       if (appliedReferral) {
         formData.append('referredBy', appliedReferral.code);
@@ -621,10 +605,12 @@ export default function EnrollmentScreen() {
 
       if (selectedSeatId) {
         formData.append('seatId', selectedSeatId);
+        formData.append('assignedSeatId', selectedSeatId);
       }
 
       if (selectedLockerId) {
         formData.append('lockerId', selectedLockerId);
+        formData.append('assignedLockerId', selectedLockerId);
       }
 
       if (profileImage) {
@@ -643,21 +629,37 @@ export default function EnrollmentScreen() {
       });
 
       if (res.success && res.data) {
-        if (res.data.credentials) {
-          setCreatedCredentials({
-            email: res.data.credentials.email,
-            password: res.data.credentials.password,
-            phone: res.data.credentials.phone,
-            fullName: res.data.credentials.fullName || fullName.trim(),
-            studentIdCardNo: res.data.profile?.studentIdCardNo,
-          });
-          setShowCredentialsModal(true);
-        } else {
-          Alert.alert(
-            'Student Enrolled & Paid! ✅',
-            `Student ${fullName.trim()} enrolled successfully!\n\nDuration: ${fromDate} to ${toDate} (${diffDays} days)\nTotal Paid: ₹${finalPayableAmount} via ${paymentMethod}`
-          );
-        }
+        const enrolledReceipt: IReceiptData = {
+          receiptId: res.data.payment?.idempotencyKey || res.data.payment?._id || `RCP-${Date.now().toString().slice(-6)}`,
+          studentName: fullName.trim(),
+          phone: phone.trim(),
+          email: res.data.credentials?.email || res.data.user?.email || `${phone.trim()}@nextlib.com`,
+          password: res.data.credentials?.password || res.data.generatedPassword,
+          studentIdCardNo: res.data.profile?.studentIdCardNo || `CARD-${phone.trim()}`,
+          aadharNumber: aadharNumber.trim() || undefined,
+          enrolledDate: res.data.profile?.enrolledDate || fromDate,
+          fromDate,
+          toDate,
+          fromTime,
+          toTime,
+          shiftHours: calculatedHours,
+          monthsCount: monthsFactor,
+          durationLabel,
+          seatNumber: selectedSeatObj?.seatNumber || 'None',
+          lockerNumber: selectedLockerObj?.lockerNumber || 'None',
+          baseFee: baseLibraryCharge,
+          seatFee: seatCharge,
+          lockerFee: lockerCharge,
+          discountAmount: referralDiscount,
+          totalAmount: res.data.payment?.amount ?? finalPayableAmount,
+          paymentMode: paymentMethod,
+          libraryName: libraryInfo?.name || user?.libraryName || 'NextLib Study Center',
+          libraryCode: libraryInfo?.code || '',
+          libraryAddress: libraryInfo?.address || '',
+          libraryPhone: libraryInfo?.contactPhone || '',
+        };
+        setReceiptData(enrolledReceipt);
+        setShowReceiptModal(true);
 
         // Reset form
         setFullName('');
@@ -744,7 +746,7 @@ export default function EnrollmentScreen() {
             />
 
             {/* Aadhar Card Number */}
-            <Text style={styles.label}>Aadhar Card Number *</Text>
+            <Text style={styles.label}>Aadhar Card Number (Optional)</Text>
             <TextInput
               style={styles.input}
               placeholder="e.g. 123456789012"
@@ -1308,6 +1310,20 @@ export default function EnrollmentScreen() {
             </View>
           </ScrollView>
         </Modal>
+
+        {/* Post-Enrollment Official Fee Receipt Modal */}
+        <ReceiptModal
+          visible={showReceiptModal}
+          onClose={() => {
+            setShowReceiptModal(false);
+            setReceiptData(null);
+          }}
+          receiptData={receiptData}
+          onNavigateToReceipts={() => {
+            setShowReceiptModal(false);
+            router.push('/(admin)/receipts');
+          }}
+        />
 
         {/* From Time Dropdown Modal */}
         <Modal animationType="fade" transparent visible={showFromTimeModal} onRequestClose={() => setShowFromTimeModal(false)}>

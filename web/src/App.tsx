@@ -25,6 +25,7 @@ import { AdminLockerMaster } from './pages/admin/LockerMaster';
 import { AdminQRDisplay } from './pages/admin/QRDisplay';
 import { AdminAttendanceApprovals } from './pages/admin/AttendanceApprovals';
 import { AdminSendNotification } from './pages/admin/SendNotification';
+import { AdminReceipts } from './pages/admin/Receipts';
 
 // Super Admin Pages
 import { SuperAdminLibraries } from './pages/super-admin/Libraries';
@@ -134,6 +135,8 @@ export function App() {
           <Route path="qr-display" element={<AdminQRDisplay />} />
           <Route path="attendance-approvals" element={<AdminAttendanceApprovals />} />
           <Route path="send-notification" element={<AdminSendNotification />} />
+          <Route path="receipts" element={<AdminReceipts />} />
+          <Route path="receipt" element={<AdminReceipts />} />
           <Route path="complaints" element={<Navigate to="/admin/dashboard" replace />} />
         </Route>
 

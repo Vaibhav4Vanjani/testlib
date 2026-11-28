@@ -2246,6 +2246,7 @@ export class AdminService {
         studentIdCardNo: cardNo,
         aadharNumber: payload.aadharNumber,
         profilePicture: payload.profilePicturePath,
+        enrolledDate: startAt || new Date(),
         fromDate: startAt,
         toDate: expiresAt,
         fromTime,
@@ -2261,6 +2262,7 @@ export class AdminService {
     } else {
       profile.membershipStatus = MembershipStatus.ACTIVE;
       profile.membershipExpiresAt = expiresAt;
+      if (!profile.enrolledDate) profile.enrolledDate = startAt || new Date();
       profile.fromDate = startAt;
       profile.toDate = expiresAt;
       profile.fromTime = fromTime;
@@ -2918,5 +2920,136 @@ export class AdminService {
       };
     }
     return { message: 'No student profile found in this library to set overdue date' };
+  }
+
+  static async getEnrollmentReceipts(libraryId: string, search?: string): Promise<any> {
+    const { Library } = require('../models/library.model');
+    const { Payment } = require('../models/payment.model');
+    const { User } = require('../models/user.model');
+
+    const library = await Library.findById(libraryId).lean();
+    if (!library) throw new NotFoundError('Library not found');
+
+    const andConditions: any[] = [{ libraryId }];
+
+    if (search && search.trim()) {
+      const cleanSearch = search.trim();
+      const matchingUsers = await User.find({
+        $or: [
+          { fullName: { $regex: cleanSearch, $options: 'i' } },
+          { phone: { $regex: cleanSearch, $options: 'i' } },
+        ],
+      }).select('_id').lean();
+
+      const userIds = matchingUsers.map((u: any) => u._id);
+
+      andConditions.push({
+        $or: [
+          { studentIdCardNo: { $regex: cleanSearch, $options: 'i' } },
+          { userId: { $in: userIds } },
+        ],
+      });
+    }
+
+    const query = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+    const students = await StudentProfile.find(query)
+      .populate('userId', 'fullName phone email isActive')
+      .populate('currentSeatId', 'seatNumber floor priceMonthly')
+      .populate('currentLockerId', 'lockerNumber floor priceMonthly')
+      .sort({ enrolledDate: -1, createdAt: -1 })
+      .lean();
+
+    const studentIds = students.map((s: any) => s._id);
+    const payments = await Payment.find({
+      libraryId,
+      studentId: { $in: studentIds },
+      status: 'APPROVED',
+    }).sort({ createdAt: -1 }).lean();
+
+    const latestPaymentsMap: Record<string, any> = {};
+    payments.forEach((p: any) => {
+      const sId = p.studentId.toString();
+      if (!latestPaymentsMap[sId]) {
+        latestPaymentsMap[sId] = p;
+      }
+    });
+
+    const receipts = students.map((s: any) => {
+      const sId = s._id.toString();
+      const pay = latestPaymentsMap[sId];
+      const user = s.userId || {};
+
+      const seatObj: any = s.currentSeatId;
+      const lockerObj: any = s.currentLockerId;
+
+      return {
+        receiptId: pay?.idempotencyKey || pay?._id?.toString() || `REC-${s.studentIdCardNo}`,
+        paymentId: pay?._id || null,
+        studentProfileId: s._id,
+        studentName: user.fullName || 'Student',
+        phone: user.phone || 'N/A',
+        email: user.email || 'N/A',
+        studentIdCardNo: s.studentIdCardNo,
+        aadharNumber: s.aadharNumber || '',
+        enrolledDate: s.enrolledDate || s.fromDate || s.createdAt,
+        fromDate: s.fromDate || s.createdAt,
+        toDate: s.toDate || s.membershipExpiresAt,
+        fromTime: s.fromTime || pay?.fromTime || '',
+        toTime: s.toTime || pay?.toTime || '',
+        shiftHours: pay?.hours || (s.fromTime && s.toTime ? AdminService.calculateSlotDurationHours(s.fromTime, s.toTime) : 1),
+        monthsCount: s.monthsCount || pay?.months || 1,
+        seatNumber: seatObj?.seatNumber || (pay?.hasSeat ? 'Assigned' : 'None'),
+        lockerNumber: lockerObj?.lockerNumber || (pay?.hasLocker ? 'Assigned' : 'None'),
+        amount: pay?.amount || 0,
+        paymentMethod: pay?.paymentMethod || 'CASH',
+        paymentStatus: pay?.status || 'APPROVED',
+        membershipStatus: s.membershipStatus,
+        libraryName: library.name,
+        libraryCode: library.code,
+        libraryAddress: library.address || 'N/A',
+        libraryPhone: library.contactPhone || 'N/A',
+        createdAt: pay?.createdAt || s.createdAt,
+      };
+    });
+
+    return receipts;
+  }
+
+  static async updateStudentEnrollmentDate(libraryId: string, studentProfileId: string, enrolledDateStr: string): Promise<any> {
+    const studentProfile = await StudentProfile.findOne({ _id: studentProfileId, libraryId });
+    if (!studentProfile) throw new NotFoundError('Student profile not found in this library');
+
+    if (!enrolledDateStr || !enrolledDateStr.trim()) {
+      throw new ValidationError('Enrolled date is required.');
+    }
+
+    let parsedDate: Date;
+    const clean = enrolledDateStr.trim().split('T')[0];
+    const parts = clean.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      if (parts[0] > 1000) {
+        // YYYY-MM-DD
+        parsedDate = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+      } else {
+        // DD-MM-YYYY
+        parsedDate = new Date(parts[2], parts[1] - 1, parts[0], 0, 0, 0, 0);
+      }
+    } else {
+      parsedDate = new Date(enrolledDateStr);
+    }
+
+    if (isNaN(parsedDate.getTime())) {
+      throw new ValidationError('Invalid date format. Expected DD-MM-YYYY or YYYY-MM-DD.');
+    }
+
+    studentProfile.enrolledDate = parsedDate;
+    await studentProfile.save();
+
+    return {
+      message: 'Student enrollment date updated successfully',
+      studentProfileId: studentProfile._id,
+      enrolledDate: studentProfile.enrolledDate,
+    };
   }
 }

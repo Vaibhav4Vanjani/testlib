@@ -11,9 +11,12 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { apiRequest } from '../../src/services/api.client';
+import { getFullImageUrl } from '../../src/constants/config';
 import { sortItemsNaturally } from '../../src/utils/sorting';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
@@ -133,6 +136,7 @@ import {
 const SHIFT_OPTIONS = ['Full Day', 'Morning Shift', 'Evening Shift', 'Night Shift'];
 
 export default function SeatMasterScreen() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [selectedFloorFilter, setSelectedFloorFilter] = useState<number>(1);
 
@@ -163,6 +167,7 @@ export default function SeatMasterScreen() {
 
   // Assign Student form
   const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [assignStudentSearch, setAssignStudentSearch] = useState('');
   const [fromTime, setFromTime] = useState<string>('06:00');
   const [toTime, setToTime] = useState<string>('23:00');
   const [showFromModal, setShowFromModal] = useState(false);
@@ -197,10 +202,19 @@ export default function SeatMasterScreen() {
   const { data: activeStudents, isLoading: loadingStudents } = useQuery({
     queryKey: ['active-students-list'],
     queryFn: async () => {
-      const res = await apiRequest('/admin/students?status=ACTIVE');
+      const res = await apiRequest('/admin/students?status=ACTIVE&limit=200');
       return res.data?.students || [];
     },
     retry: 1,
+  });
+
+  // Fetch Payment Master (for featureFlags & active pricing)
+  const { data: paymentMasterData } = useQuery({
+    queryKey: ['payment-master'],
+    queryFn: async () => {
+      const res = await apiRequest('/admin/payment-master');
+      return res.data || null;
+    },
   });
 
   const seats = data?.seats || [];
@@ -288,6 +302,59 @@ export default function SeatMasterScreen() {
       </View>
     );
   }
+
+  if (paymentMasterData?.featureFlags?.enableReservedSeats === false) {
+    return (
+      <View style={styles.container}>
+        <HamburgerMenu title="Seat Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>🪑 Reserved Seat Module Disabled</Text>
+          <Text style={styles.errorText}>
+            This module is currently turned off by the Super Admin for your library tenant.
+          </Text>
+          <TouchableOpacity style={styles.retryBtn} onPress={() => router.replace('/(admin)/dashboard')}>
+            <Text style={styles.retryText}>Return to Dashboard</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  const handleDeleteSingleSeat = () => {
+    if (!selectedSeat) return;
+    Alert.alert(
+      'Delete Seat',
+      `Are you sure you want to permanently delete Seat ${selectedSeat.seatNumber}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Seat',
+          style: 'destructive',
+          onPress: async () => {
+            setSubmitting(true);
+            try {
+              const res = await apiRequest('/admin/seat-master', 'POST', {
+                action: 'DELETE',
+                seatId: selectedSeat._id,
+              });
+              if (res.success) {
+                Alert.alert('Deleted', `Seat ${selectedSeat.seatNumber} deleted.`);
+                setActionMenuVisible(false);
+                setSelectedSeat(null);
+                queryClient.invalidateQueries({ queryKey: ['seat-master-list'] });
+              } else {
+                Alert.alert('Error', res.error?.message || 'Failed to delete seat');
+              }
+            } catch (err: any) {
+              Alert.alert('Error', err.message || 'Delete failed');
+            } finally {
+              setSubmitting(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleBulkCreate = async () => {
     const flNum = parseInt(floor.trim(), 10);
@@ -806,6 +873,7 @@ export default function SeatMasterScreen() {
                   onPress={() => {
                     setActionMenuVisible(false);
                     setSelectedStudentId('');
+                    setAssignStudentSearch('');
                     setAssignModalVisible(true);
                   }}
                 >
@@ -821,6 +889,13 @@ export default function SeatMasterScreen() {
                   }}
                 >
                   <Text style={styles.actionOptionTextSecondary}>✏️ Change Floor Number</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', paddingVertical: 12, borderRadius: 10, alignItems: 'center' }}
+                  onPress={handleDeleteSingleSeat}
+                >
+                  <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13.5 }}>🗑️ Delete Seat Permanently</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity style={styles.closeMenuBtn} onPress={() => setActionMenuVisible(false)}>
@@ -839,29 +914,58 @@ export default function SeatMasterScreen() {
               <Text style={styles.modalSub}>Select active student, daily time slot, and duration</Text>
 
               <Text style={styles.label}>Active Student *</Text>
+              <TextInput
+                style={[styles.input, { marginBottom: 8 }]}
+                placeholder="🔍 Filter student by name or phone..."
+                placeholderTextColor="#64748B"
+                value={assignStudentSearch}
+                onChangeText={setAssignStudentSearch}
+              />
               {loadingStudents ? (
                 <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
               ) : !activeStudents || activeStudents.length === 0 ? (
                 <Text style={styles.noStudentsText}>No active students found in your local library.</Text>
               ) : (
                 <ScrollView style={styles.studentPickerList} nestedScrollEnabled>
-                  {activeStudents.map((st: any) => {
-                    const isSelected = selectedStudentId === st._id;
-                    return (
-                      <TouchableOpacity
-                        key={st._id}
-                        style={[styles.studentPickerItem, isSelected && styles.studentPickerItemActive]}
-                        onPress={() => setSelectedStudentId(st._id)}
-                      >
-                        <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]}>
-                          {st.userId?.fullName || 'Student'}
-                        </Text>
-                        <Text style={[styles.studentPickerPhone, isSelected && styles.studentPickerPhoneActive]}>
-                          📞 {st.userId?.phone}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                  {activeStudents
+                    .filter((st: any) => {
+                      if (!assignStudentSearch.trim()) return true;
+                      const q = assignStudentSearch.toLowerCase().trim();
+                      return (
+                        (st.userId?.fullName || '').toLowerCase().includes(q) ||
+                        (st.userId?.phone || '').includes(q) ||
+                        (st.studentIdCardNo || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((st: any) => {
+                      const isSelected = selectedStudentId === st._id;
+                      const picUrl = getFullImageUrl(st.profilePictureUrl || st.profilePicture);
+                      return (
+                        <TouchableOpacity
+                          key={st._id}
+                          style={[styles.studentPickerItem, isSelected && styles.studentPickerItemActive, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}
+                          onPress={() => setSelectedStudentId(st._id)}
+                        >
+                          {picUrl ? (
+                            <Image source={{ uri: picUrl }} style={{ width: 32, height: 32, borderRadius: 16 }} />
+                          ) : (
+                            <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: '#DBEAFE', justifyContent: 'center', alignItems: 'center' }}>
+                              <Text style={{ fontWeight: '800', color: '#1E40AF', fontSize: 12 }}>
+                                {(st.userId?.fullName || 'S').charAt(0).toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
+                          <View style={{ flex: 1 }}>
+                            <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]}>
+                              {st.userId?.fullName || 'Student'}
+                            </Text>
+                            <Text style={[styles.studentPickerPhone, isSelected && styles.studentPickerPhoneActive]}>
+                              📞 {st.userId?.phone}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
                 </ScrollView>
               )}
 

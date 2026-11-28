@@ -22,6 +22,7 @@ export default function IndexScreen() {
         const userData = res.data;
         const role = userData.role;
         const libraryId = userData.studentProfile?.libraryId?._id || userData.adminProfile?.libraryId?._id;
+        const libraryName = userData.studentProfile?.libraryId?.name || userData.adminProfile?.libraryId?.name;
         const studentProfileId = userData.studentProfile?._id;
 
         const refreshToken = await getRefreshToken();
@@ -30,8 +31,10 @@ export default function IndexScreen() {
             id: userData._id,
             fullName: userData.fullName,
             phone: userData.phone,
+            email: userData.email,
             role,
             libraryId,
+            libraryName,
             studentProfileId,
           },
           token,

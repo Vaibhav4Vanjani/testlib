@@ -9,18 +9,13 @@ import {
   ActivityIndicator,
   Modal,
   Alert,
+  RefreshControl,
 } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
-
-const SUPER_ADMIN_MENU = [
-  { label: 'Search Libraries', route: '/(super-admin)/libraries', icon: '🏛️', category: 'Library Operations' },
-  { label: 'Onboard New Library', route: '/(super-admin)/onboard-library', icon: '➕', category: 'Library Operations' },
-  { label: 'Local Admin Payments', route: '/(super-admin)/saas-payments', icon: '💳', category: 'Library Operations' },
-  { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
-  { label: 'Feature Entitlements', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
-];
+import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
+import { formatDateDMY } from '../../src/utils/dates';
 
 export default function SuperAdminLibrariesScreen() {
   const queryClient = useQueryClient();
@@ -35,9 +30,10 @@ export default function SuperAdminLibrariesScreen() {
   const [editAdminPhone, setEditAdminPhone] = useState('');
   const [editSaasPlanType, setEditSaasPlanType] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [editSaasAmount, setEditSaasAmount] = useState('');
+  const [editEnrolledDate, setEditEnrolledDate] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
-  const { data: libraries, isLoading } = useQuery({
+  const { data: libraries, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['super-admin-libraries-summary'],
     queryFn: async () => {
       const res = await apiRequest('/super-admin/libraries/summary');
@@ -65,6 +61,8 @@ export default function SuperAdminLibrariesScreen() {
     setEditAdminPhone(lib.adminPhone || '');
     setEditSaasPlanType(lib.saasPlanType || 'MONTHLY');
     setEditSaasAmount(String(lib.saasAmount || (lib.saasPlanType === 'YEARLY' ? 12000 : 1200)));
+    const rawEnrolled = lib.enrolledDate || lib.createdAt;
+    setEditEnrolledDate(rawEnrolled ? String(rawEnrolled).split('T')[0] : '');
     setModalVisible(true);
   };
 
@@ -138,6 +136,7 @@ export default function SuperAdminLibrariesScreen() {
         adminPhone: editAdminPhone.trim(),
         saasPlanType: editSaasPlanType,
         saasAmount: parsedAmount,
+        enrolledDate: editEnrolledDate.trim() || undefined,
       });
 
       if (res.success) {
@@ -168,7 +167,11 @@ export default function SuperAdminLibrariesScreen() {
     <View style={styles.container}>
       <HamburgerMenu title="Local Libraries Directory" role="SUPER_ADMIN" items={SUPER_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
+      >
         {/* Search Bar for Libraries */}
         <TextInput
           style={styles.searchInput}
@@ -192,6 +195,9 @@ export default function SuperAdminLibrariesScreen() {
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.libName}>{lib.name} ({lib.code})</Text>
+                    <Text style={{ fontSize: 11.5, color: '#64748B', marginTop: 2 }}>
+                      📅 Enrolled: {formatDateDMY(lib.enrolledDate || lib.createdAt)}
+                    </Text>
                   </View>
                   <View style={{ flexDirection: 'row', gap: 6 }}>
                     {isOverdue && (
@@ -326,6 +332,15 @@ export default function SuperAdminLibrariesScreen() {
                       placeholderTextColor="#64748B"
                     />
 
+                    <Text style={styles.inputLabel}>Library Enrolled Date (YYYY-MM-DD)</Text>
+                    <TextInput
+                      style={styles.editInput}
+                      value={editEnrolledDate}
+                      onChangeText={setEditEnrolledDate}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor="#64748B"
+                    />
+
                     <TouchableOpacity
                       style={[styles.saveBtn, savingDetails && styles.btnDisabled]}
                       onPress={handleSaveDetails}
@@ -351,6 +366,10 @@ export default function SuperAdminLibrariesScreen() {
                   <>
                     {/* Admin Info Card */}
                     <View style={styles.infoBlock}>
+                      <View style={styles.infoRow}>
+                        <Text style={styles.infoLabel}>Enrolled Date:</Text>
+                        <Text style={styles.infoVal}>📅 {formatDateDMY(selectedLibrary.enrolledDate || selectedLibrary.createdAt)}</Text>
+                      </View>
                       <View style={styles.infoRow}>
                         <Text style={styles.infoLabel}>Local Admin Name:</Text>
                         <Text style={styles.infoVal}>{selectedLibrary.adminName}</Text>

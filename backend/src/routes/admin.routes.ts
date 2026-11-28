@@ -20,6 +20,8 @@ router.post('/students/:studentProfileId/extend', auditLog('EXTEND_STUDENT_MEMBE
 router.get('/enrollment-options', AdminController.getEnrollmentOptions);
 router.get('/validate-referral', requireFeature('enableReferrals'), AdminController.validateReferralCode);
 router.post('/enroll-student', uploadProfilePicture.single('profilePicture'), auditLog('ENROLL_STUDENT', 'STUDENT'), AdminController.enrollStudent);
+router.get('/receipts', AdminController.getEnrollmentReceipts);
+router.patch('/students/:studentProfileId/enrollment-date', auditLog('UPDATE_STUDENT_ENROLLMENT_DATE', 'STUDENT'), AdminController.updateStudentEnrollmentDate);
 router.get('/earnings', AdminController.getEarnings);
 router.get('/payment-master', AdminController.getPaymentMaster);
 router.put('/payment-master', auditLog('UPDATE_PAYMENT_MASTER', 'PAYMENT_MASTER'), AdminController.updatePaymentMaster);

@@ -21,6 +21,7 @@ export default function SuperAdminLayout() {
     >
       <Stack.Screen name="libraries" />
       <Stack.Screen name="onboard-library" />
+      <Stack.Screen name="saas-payments" />
       <Stack.Screen name="analytics" />
       <Stack.Screen name="feature-flags" />
       <Stack.Screen name="notifications" />

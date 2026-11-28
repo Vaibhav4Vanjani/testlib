@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  TextInput,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,13 +18,16 @@ import { apiRequest } from '../../src/services/api.client';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { formatShiftTiming } from '../../src/utils/dates';
 
 export default function PaymentApprovalsScreen() {
   const queryClient = useQueryClient();
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<any | null>(null);
+  const [rejectReason, setRejectReason] = useState('Payment proof or UTR unverified');
 
-  const { data: pending = [], isLoading, isError, error, refetch } = useQuery({
+  const { data: pending = [], isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['pending-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/pending');
@@ -57,44 +62,44 @@ export default function PaymentApprovalsScreen() {
     }
   };
 
-  const handleReject = async (pay: any) => {
+  const handleReject = (pay: any) => {
+    setRejectTarget(pay);
+    setRejectReason('Payment proof or UTR unverified');
+  };
+
+  const confirmRejectWithReason = async () => {
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) {
+      Alert.alert('Validation Error', 'Please provide a reason for rejection.');
+      return;
+    }
+
+    const pay = rejectTarget;
     const studentRejectionCount = pay.studentId?.rejectionCount || 0;
-    const isStrike3 = studentRejectionCount >= 2;
-
-    const message = isStrike3
-      ? '⚠️ Warning: Rejecting this payment will be the 3rd strike. The student account will be automatically set to INACTIVE and all reservations released. Proceed?'
-      : 'Are you sure you want to reject this payment request?';
-
-    Alert.alert('Reject Payment', message, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Confirm Reject',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            setProcessingId(pay._id);
-            const res = await apiRequest(`/payments/${pay._id}/reject`, 'POST', { adminNotes: 'Payment proof or UTR unverified' });
-            if (res.success) {
-              const newCount = res.data?.rejectionCount || studentRejectionCount + 1;
-              if (res.data?.isStudentInactive || newCount >= 3) {
-                Alert.alert('Payment Rejected ⚠️', 'Payment rejected. Student reached 3 rejections and has been set to INACTIVE.');
-              } else {
-                Alert.alert('Rejected', `Payment request rejected. Student has ${newCount} rejection(s).`);
-              }
-              queryClient.invalidateQueries({ queryKey: ['pending-payments'] });
-              queryClient.invalidateQueries({ queryKey: ['admin-pending-payments'] });
-              queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
-            } else {
-              Alert.alert('Rejection Error', res.error?.message || 'Failed to reject payment');
-            }
-          } catch (err: any) {
-            Alert.alert('Error', err.message);
-          } finally {
-            setProcessingId(null);
-          }
-        },
-      },
-    ]);
+    try {
+      setProcessingId(pay._id);
+      const res = await apiRequest(`/payments/${pay._id}/reject`, 'POST', {
+        adminNotes: rejectReason.trim(),
+      });
+      if (res.success) {
+        const newCount = res.data?.rejectionCount || studentRejectionCount + 1;
+        if (res.data?.isStudentInactive || newCount >= 3) {
+          Alert.alert('Payment Rejected ⚠️', 'Payment rejected. Student reached 3 rejections and has been set to INACTIVE.');
+        } else {
+          Alert.alert('Rejected', `Payment request rejected. Student has ${newCount} rejection(s).`);
+        }
+        setRejectTarget(null);
+        queryClient.invalidateQueries({ queryKey: ['pending-payments'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-pending-payments'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+      } else {
+        Alert.alert('Rejection Error', res.error?.message || 'Failed to reject payment');
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.message);
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   if (isLoading) {
@@ -124,7 +129,10 @@ export default function PaymentApprovalsScreen() {
     <View style={styles.container}>
       <HamburgerMenu title="Payment Approval" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
+      >
         <Text style={styles.headerTitle}>Student Payment Approvals</Text>
         <Text style={styles.subTitle}>Review student-submitted payment proofs & UTRs to approve or reject</Text>
 
@@ -140,12 +148,27 @@ export default function PaymentApprovalsScreen() {
             const studentPhone = pay.studentId?.userId?.phone || '';
             const cardNo = pay.studentId?.studentIdCardNo || '';
             const rejectionCount = pay.studentId?.rejectionCount || 0;
+            const avatarUrl = getFullImageUrl(pay.studentId?.profilePictureUrl || pay.studentId?.profilePicture);
             const rawProof = pay.proofUrl || (pay.proofObjectKey ? `/uploads/${pay.proofObjectKey.replace(/^\/+/, '')}` : null);
             const fullProofUrl = getFullImageUrl(rawProof);
+            const monthsFormatted = typeof pay.months === 'number' && pay.months % 1 !== 0 ? pay.months.toFixed(2) : pay.months;
 
             return (
               <View key={pay._id} style={styles.card}>
                 <View style={styles.cardHeader}>
+                  <TouchableOpacity
+                    disabled={!avatarUrl}
+                    onPress={() => avatarUrl && setPreviewImageUrl(avatarUrl)}
+                    style={{ marginRight: 10 }}
+                  >
+                    {avatarUrl ? (
+                      <Image source={{ uri: avatarUrl }} style={{ width: 42, height: 42, borderRadius: 21 }} />
+                    ) : (
+                      <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFF6FF', justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ fontWeight: '800', color: '#2563EB' }}>{studentName.charAt(0).toUpperCase()}</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.studentName}>{studentName}</Text>
                     <Text style={styles.studentMeta}>Card: {cardNo} • {studentPhone}</Text>
@@ -164,8 +187,15 @@ export default function PaymentApprovalsScreen() {
 
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Payment Type:</Text>
-                  <Text style={styles.detailValue}>{pay.paymentType} {pay.months ? `(${pay.months} mo)` : ''}</Text>
+                  <Text style={styles.detailValue}>{pay.paymentType} {monthsFormatted ? `(${monthsFormatted} mo)` : ''}</Text>
                 </View>
+
+                {pay.fromTime && pay.toTime ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Requested Shift:</Text>
+                    <Text style={styles.detailValue}>⏰ {formatShiftTiming(pay.fromTime, pay.toTime)}</Text>
+                  </View>
+                ) : null}
 
                 {pay.utrNumber ? (
                   <View style={styles.detailRow}>
@@ -246,6 +276,60 @@ export default function PaymentApprovalsScreen() {
             );
           })
         )}
+
+        {/* REJECTION REASON MODAL */}
+        <Modal visible={!!rejectTarget} transparent animationType="fade" onRequestClose={() => setRejectTarget(null)}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.72)', justifyContent: 'center', padding: 20 }}>
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 16, padding: 18 }}>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>Reject Payment Proof</Text>
+              <Text style={{ fontSize: 12.5, color: '#64748B', marginTop: 4, marginBottom: 12 }}>
+                {(rejectTarget?.studentId?.rejectionCount || 0) >= 2
+                  ? '⚠️ Strike 3 Warning: Rejecting will automatically mark the student INACTIVE and release seat/locker!'
+                  : `Specify why you are rejecting ${rejectTarget?.studentId?.userId?.fullName || 'this student'}'s payment proof:`}
+              </Text>
+              <TextInput
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  fontSize: 14,
+                  color: '#0F172A',
+                  minHeight: 70,
+                  textAlignVertical: 'top',
+                  marginBottom: 14,
+                }}
+                multiline
+                value={rejectReason}
+                onChangeText={setRejectReason}
+                placeholder="Reason for rejection..."
+                placeholderTextColor="#94A3B8"
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity
+                  style={{ flex: 1, backgroundColor: '#F1F5F9', paddingVertical: 12, borderRadius: 10, alignItems: 'center' }}
+                  onPress={() => setRejectTarget(null)}
+                  disabled={!!processingId}
+                >
+                  <Text style={{ fontWeight: '700', color: '#475569' }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ flex: 1, backgroundColor: '#DC2626', paddingVertical: 12, borderRadius: 10, alignItems: 'center' }}
+                  onPress={confirmRejectWithReason}
+                  disabled={!!processingId}
+                >
+                  {processingId ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={{ fontWeight: '800', color: '#FFFFFF' }}>Confirm Reject</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
       </ScrollView>
 
       {/* Expandable Image Preview Modal */}

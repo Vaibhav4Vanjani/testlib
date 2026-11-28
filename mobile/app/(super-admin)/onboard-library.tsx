@@ -16,14 +16,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
+import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
+import { formatDate, formatDateDMY } from '../../src/utils/dates';
 import * as Clipboard from 'expo-clipboard';
-
-const SUPER_ADMIN_MENU = [
-  { label: 'Search Libraries', route: '/(super-admin)/libraries', icon: '🏛️', category: 'Library Operations' },
-  { label: 'Onboard New Library', route: '/(super-admin)/onboard-library', icon: '➕', category: 'Library Operations' },
-  { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
-  { label: 'Feature Entitlements', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
-];
 
 export default function OnboardLibraryScreen() {
   const queryClient = useQueryClient();
@@ -31,6 +26,7 @@ export default function OnboardLibraryScreen() {
   const [code, setCode] = useState('');
   const [address, setAddress] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [enrolledDate, setEnrolledDate] = useState(formatDate(new Date()));
   const [adminName, setAdminName] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
   const [adminPassword, setAdminPassword] = useState('123456');
@@ -48,6 +44,7 @@ export default function OnboardLibraryScreen() {
     libraryCode: string;
     address?: string;
     contactPhone?: string;
+    enrolledDate?: string;
     adminName: string;
     phone: string;
     email: string;
@@ -140,6 +137,11 @@ export default function OnboardLibraryScreen() {
       return;
     }
 
+    if (contactPhone.trim() && !phoneRegex.test(contactPhone.trim())) {
+      Alert.alert('Validation Error', 'Library Contact Phone must be 10 digits if entered.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await apiRequest(
@@ -150,6 +152,7 @@ export default function OnboardLibraryScreen() {
           code: code.trim() ? code.trim().toUpperCase() : undefined,
           address: address.trim() || undefined,
           contactPhone: contactPhone.trim() || undefined,
+          enrolledDate: enrolledDate.trim() || undefined,
           adminName: adminName.trim(),
           adminPhone: adminPhone.trim(),
           adminPassword: adminPassword.trim() || undefined,
@@ -167,6 +170,7 @@ export default function OnboardLibraryScreen() {
             libraryCode: creds.libraryCode,
             address: creds.address,
             contactPhone: creds.contactPhone,
+            enrolledDate: creds.enrolledDate || enrolledDate,
             adminName: creds.adminName,
             phone: creds.phone,
             email: creds.email,
@@ -181,6 +185,7 @@ export default function OnboardLibraryScreen() {
         setCode('');
         setAddress('');
         setContactPhone('');
+        setEnrolledDate(formatDate(new Date()));
         setAdminName('');
         setAdminPhone('');
         setAdminPassword('123456');
@@ -268,6 +273,15 @@ export default function OnboardLibraryScreen() {
               keyboardType="phone-pad"
               value={contactPhone}
               onChangeText={setContactPhone}
+            />
+
+            <Text style={styles.label}>Library Enrolled Date (YYYY-MM-DD)</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor="#64748B"
+              value={enrolledDate}
+              onChangeText={setEnrolledDate}
             />
 
             <Text style={styles.sectionTag}>LOCAL LIBRARY ADMIN CREATION</Text>
@@ -385,6 +399,9 @@ export default function OnboardLibraryScreen() {
                 ) : null}
                 {onboardedResult.contactPhone ? (
                   <Text style={styles.libMetaText}>📞 Contact: {onboardedResult.contactPhone}</Text>
+                ) : null}
+                {onboardedResult.enrolledDate ? (
+                  <Text style={styles.libMetaText}>📅 Enrolled: {formatDateDMY(onboardedResult.enrolledDate)}</Text>
                 ) : null}
 
                 <View style={styles.divider} />

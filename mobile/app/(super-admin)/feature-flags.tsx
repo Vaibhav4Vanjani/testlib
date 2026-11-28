@@ -1,21 +1,15 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, RefreshControl } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
-
-const SUPER_ADMIN_MENU = [
-  { label: 'Search Libraries', route: '/(super-admin)/libraries', icon: '🏛️', category: 'Library Operations' },
-  { label: 'Onboard New Library', route: '/(super-admin)/onboard-library', icon: '➕', category: 'Library Operations' },
-  { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
-  { label: 'Feature Entitlements', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
-];
+import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
 
 export default function FeatureFlagsScreen() {
   const queryClient = useQueryClient();
   const [updatingLibId, setUpdatingLibId] = useState<string | null>(null);
 
-  const { data: libraries, isLoading } = useQuery({
+  const { data: libraries, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['super-admin-libraries-summary'],
     queryFn: async () => {
       const res = await apiRequest('/super-admin/libraries/summary');
@@ -28,7 +22,10 @@ export default function FeatureFlagsScreen() {
     try {
       setUpdatingLibId(lib.libraryId);
       const newFlags = {
-        ...lib.featureFlags,
+        enableReservedSeats: true,
+        enableLockers: true,
+        enableReferrals: true,
+        ...(lib.featureFlags || {}),
         [featureKey]: newValue,
       };
 
@@ -62,7 +59,10 @@ export default function FeatureFlagsScreen() {
     <View style={styles.container}>
       <HamburgerMenu title="Feature Entitlements" role="SUPER_ADMIN" items={SUPER_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
+      >
         <Text style={styles.headerTitle}>Feature Visibility Management</Text>
         <Text style={styles.subTitle}>Enable or disable platform features dynamically per local library</Text>
 

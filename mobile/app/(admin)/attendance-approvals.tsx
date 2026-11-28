@@ -37,6 +37,7 @@ export default function AttendanceApprovalsScreen() {
   const [rejectModalVisible, setRejectModalVisible] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<any | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
 
   const { data: requests = [], isLoading, isRefetching, refetch } = useQuery({
     queryKey: ['admin-attendance-requests'],
@@ -98,22 +99,47 @@ export default function AttendanceApprovalsScreen() {
     const studentUser = item.userId || {};
     const profile = item.studentProfileId || {};
     const photoUrl = getFullImageUrl(profile.profilePictureUrl || profile.profilePicture);
+    const reqType = item.requestType || item.type || 'CHECK_IN';
+    const seatNo = profile.currentSeatId?.seatNumber || item.seatNumber;
 
     return (
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.userRow}>
-            {photoUrl ? (
-              <Image source={{ uri: photoUrl }} style={styles.avatar} />
-            ) : (
-              <View style={[styles.avatar, styles.avatarPlaceholder]}>
-                <Text style={styles.avatarInitial}>{studentUser.fullName?.charAt(0) || 'S'}</Text>
-              </View>
-            )}
+            <TouchableOpacity disabled={!photoUrl} onPress={() => photoUrl && setPreviewPhotoUrl(photoUrl)}>
+              {photoUrl ? (
+                <Image source={{ uri: photoUrl }} style={styles.avatar} />
+              ) : (
+                <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                  <Text style={styles.avatarInitial}>{studentUser.fullName?.charAt(0) || 'S'}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <View style={{ flex: 1, marginLeft: 12 }}>
               <Text style={styles.studentName}>{studentUser.fullName || 'Student'}</Text>
               <Text style={styles.studentPhone}>📞 {studentUser.phone || 'N/A'}</Text>
-              <Text style={styles.studentCardNo}>🪪 Card: {profile.studentIdCardNo || 'N/A'}</Text>
+              <Text style={styles.studentCardNo}>
+                🪪 Card: {profile.studentIdCardNo || 'N/A'}
+                {seatNo ? ` • 🪑 Seat ${seatNo}` : ''}
+              </Text>
+            </View>
+            <View
+              style={{
+                backgroundColor: reqType === 'CHECK_OUT' ? '#FEF3C7' : '#DBEAFE',
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 6,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontWeight: '800',
+                  color: reqType === 'CHECK_OUT' ? '#B45309' : '#1E40AF',
+                }}
+              >
+                {reqType === 'CHECK_OUT' ? 'CHECK OUT' : 'CHECK IN'}
+              </Text>
             </View>
           </View>
         </View>
@@ -122,7 +148,7 @@ export default function AttendanceApprovalsScreen() {
 
         <View style={styles.infoRow}>
           <Text style={styles.infoLabel}>Exact QR Scan Timestamp:</Text>
-          <Text style={styles.scanTimeText}>⏱️ {formatScanTime(item.scanTimestamp)}</Text>
+          <Text style={styles.scanTimeText}>⏱️ {formatScanTime(item.scanTimestamp || item.createdAt)}</Text>
         </View>
 
         <View style={styles.infoRow}>
@@ -182,7 +208,7 @@ export default function AttendanceApprovalsScreen() {
           keyExtractor={(item) => item._id}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
+          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyIcon}>🎉</Text>
@@ -248,6 +274,18 @@ export default function AttendanceApprovalsScreen() {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!previewPhotoUrl} transparent animationType="fade" onRequestClose={() => setPreviewPhotoUrl(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <TouchableOpacity
+            onPress={() => setPreviewPhotoUrl(null)}
+            style={{ alignSelf: 'flex-end', backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, marginBottom: 12 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>✕ Close</Text>
+          </TouchableOpacity>
+          {previewPhotoUrl ? <Image source={{ uri: previewPhotoUrl }} style={{ width: '100%', height: 360, borderRadius: 12 }} resizeMode="contain" /> : null}
         </View>
       </Modal>
     </View>

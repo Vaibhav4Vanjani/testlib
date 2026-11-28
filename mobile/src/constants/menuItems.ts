@@ -2,6 +2,7 @@ export const LOCAL_ADMIN_MENU = [
   { label: 'Dashboard', route: '/(admin)/dashboard', icon: '📊', category: 'Overview' },
   { label: 'Search Students', route: '/(admin)/students', icon: '👥', category: 'Student Management' },
   { label: 'Enroll Student', route: '/(admin)/enrollment', icon: '📝', category: 'Student Management' },
+  { label: 'Receipt', route: '/(admin)/receipts', icon: '🧾', category: 'Student Management' },
   { label: 'Entry/Exit Logs', route: '/(admin)/active-logs', icon: '📋', category: 'Student Management' },
   { label: 'Pending Payments', route: '/(admin)/pending-payments', icon: '⏳', category: 'Financial Management' },
   { label: 'Payment Approval', route: '/(admin)/payment-approvals', icon: '✅', category: 'Financial Management' },
@@ -23,6 +24,7 @@ export const SUPER_ADMIN_MENU = [
   { label: 'Library Payments', route: '/(super-admin)/saas-payments', icon: '💳', category: 'Library Operations' },
   { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
   { label: 'Feature Control', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
+  { label: 'Notifications', route: '/(super-admin)/notifications', icon: '📢', category: 'SaaS Platform Analytics' },
 ];
 
 export const STUDENT_MENU = [

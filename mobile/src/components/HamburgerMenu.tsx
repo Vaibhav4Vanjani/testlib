@@ -130,11 +130,17 @@ export function HamburgerMenu({ title, role, items }: HamburgerMenuProps) {
 
           <SafeAreaView edges={['top', 'bottom', 'right']} style={styles.drawerContainer}>
             <View style={styles.drawerHeader}>
-              <View>
+              <View style={{ flex: 1, paddingRight: 8 }}>
                 <Text style={styles.drawerUser}>{user?.fullName || 'User'}</Text>
                 <Text style={styles.drawerRole}>
                   {role === 'SUPER_ADMIN' ? 'Super Admin' : role === 'LIBRARY_ADMIN' ? 'Library Admin' : 'Student'}
+                  {user?.libraryName ? ` • ${user.libraryName}` : ''}
                 </Text>
+                {user?.phone ? (
+                  <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>
+                    📞 {user.phone}{user?.email ? ` • ${user.email}` : ''}
+                  </Text>
+                ) : null}
               </View>
 
               <TouchableOpacity

@@ -29,6 +29,8 @@ export default function AdminDashboard() {
 
   // Selected Payment to Review in Modal
   const [selectedPayment, setSelectedPayment] = useState<any | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
   // Local Admin Metrics Query
@@ -41,8 +43,17 @@ export default function AdminDashboard() {
     },
   });
 
+  // Pending Attendance Requests Query
+  const { data: attendanceRequests = [], refetch: refetchAttendance } = useQuery({
+    queryKey: ['admin-attendance-requests-count'],
+    queryFn: async () => {
+      const res = await apiRequest('/attendance/requests');
+      return res.data || [];
+    },
+  });
+
   // Local Admin Pending Payments Query (Submitted QR proofs awaiting approval)
-  const { data: pendingPayments } = useQuery({
+  const { data: pendingPayments, refetch: refetchPendingPayments } = useQuery({
     queryKey: ['admin-pending-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/pending');
@@ -51,7 +62,7 @@ export default function AdminDashboard() {
   });
 
   // Local Admin Due Payments Query (Unpaid / Overdue students)
-  const { data: duePayments } = useQuery({
+  const { data: duePayments, refetch: refetchDuePayments } = useQuery({
     queryKey: ['admin-due-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/due-payments');
@@ -140,9 +151,10 @@ export default function AdminDashboard() {
         text: 'Confirm Reject',
         style: 'destructive',
         onPress: async () => {
+          setRejecting(true);
           try {
             const res = await apiRequest(`/payments/${pay._id}/reject`, 'POST', {
-              adminNotes: 'Payment proof or UTR unverified',
+              adminNotes: rejectReason.trim() || 'Payment proof or UTR unverified',
             });
             if (res.success) {
               const newCount = res.data?.rejectionCount || studentRejectionCount + 1;
@@ -152,6 +164,7 @@ export default function AdminDashboard() {
                 Alert.alert('Rejected', `Payment request rejected. Student has ${newCount} rejection(s).`);
               }
               setSelectedPayment(null);
+              setRejectReason('');
               queryClient.invalidateQueries({ queryKey: ['admin-pending-payments'] });
               queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
             } else {
@@ -159,6 +172,8 @@ export default function AdminDashboard() {
             }
           } catch (err: any) {
             Alert.alert('Error', err.message);
+          } finally {
+            setRejecting(false);
           }
         },
       },
@@ -196,6 +211,9 @@ export default function AdminDashboard() {
               refetchLocal();
               refetchPaymentMaster();
               refetchEarnings();
+              refetchAttendance();
+              refetchPendingPayments();
+              refetchDuePayments();
             }}
             tintColor="#38BDF8"
           />
@@ -331,11 +349,11 @@ export default function AdminDashboard() {
         </View>
 
         {/* Payment Management Tiles: Pending Payments & Payment Approval */}
-        <Text style={styles.sectionTitle}>Payment & Subscription Actions</Text>
+        <Text style={styles.sectionTitle}>Payment, Attendance & Receipt Actions</Text>
         <View style={styles.gridRow}>
           {/* Pending Payments Tile (Due / Overdue Students) */}
           <TouchableOpacity
-            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#F59E0B', marginBottom: 16 }]}
+            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#F59E0B', marginBottom: 12 }]}
             onPress={() => router.push('/(admin)/pending-payments')}
             activeOpacity={0.8}
           >
@@ -343,12 +361,12 @@ export default function AdminDashboard() {
             <Text style={[styles.metricValue, { color: '#D97706' }]}>
               {duePayments?.length || 0}
             </Text>
-            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Due / Overdue Students ➔</Text>
+            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Due / Overdue ➔</Text>
           </TouchableOpacity>
 
           {/* Payment Approval Tile (Submitted Manual Payment Proofs) */}
           <TouchableOpacity
-            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#10B981', marginBottom: 16 }]}
+            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#10B981', marginBottom: 12 }]}
             onPress={() => router.push('/(admin)/payment-approvals')}
             activeOpacity={0.8}
           >
@@ -356,9 +374,81 @@ export default function AdminDashboard() {
             <Text style={[styles.metricValue, { color: '#059669' }]}>
               {pendingPayments?.length || 0}
             </Text>
-            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Submissions to Review ➔</Text>
+            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Proofs to Review ➔</Text>
           </TouchableOpacity>
         </View>
+
+        <View style={styles.gridRow}>
+          {/* Attendance Approval Tile */}
+          <TouchableOpacity
+            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#2563EB', marginBottom: 16 }]}
+            onPress={() => router.push('/(admin)/attendance-approvals')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.metricLabel}>✋ Attendance Requests</Text>
+            <Text style={[styles.metricValue, { color: '#1D4ED8' }]}>
+              {attendanceRequests?.length || 0}
+            </Text>
+            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>Check-In / Out ➔</Text>
+          </TouchableOpacity>
+
+          {/* Receipt Tile */}
+          <TouchableOpacity
+            style={[styles.metricCard, { borderLeftWidth: 4, borderLeftColor: '#7C3AED', marginBottom: 16 }]}
+            onPress={() => router.push('/(admin)/receipts')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.metricLabel}>🧾 Fee Receipts</Text>
+            <Text style={[styles.metricValue, { color: '#6D28D9' }]}>
+              {metrics?.totalStudents || 0}
+            </Text>
+            <Text style={{ fontSize: 11, color: '#64748B', marginTop: 4 }}>View & Share ➔</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Inline Pending Payment Proofs Preview */}
+        {pendingPayments && pendingPayments.length > 0 && (
+          <View style={styles.priceCard}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F172A' }}>
+                🔔 Pending Payment Proofs ({pendingPayments.length})
+              </Text>
+              <TouchableOpacity onPress={() => router.push('/(admin)/payment-approvals')}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#2563EB' }}>View All ➔</Text>
+              </TouchableOpacity>
+            </View>
+            {pendingPayments.slice(0, 3).map((pay: any) => {
+              const sName = pay.studentId?.fullName || pay.studentId?.userId?.fullName || pay.studentName || 'Student';
+              return (
+                <TouchableOpacity
+                  key={pay._id}
+                  onPress={() => {
+                    setRejectReason('');
+                    setSelectedPayment(pay);
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    paddingVertical: 10,
+                    borderTopWidth: 1,
+                    borderTopColor: '#F1F5F9',
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#0F172A' }}>{sName}</Text>
+                    <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                      {pay.paymentType} • UTR: {pay.utrNumber || 'N/A'}
+                    </Text>
+                  </View>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#059669' }}>
+                    ₹{pay.amount} ➔
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
 
         {/* Quick Action Tools */}
         <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16 }}>
@@ -409,7 +499,7 @@ export default function AdminDashboard() {
                     {/* Student Info Box */}
                     <View style={styles.infoBox}>
                       <Text style={styles.infoName}>
-                        {selectedPayment.studentId?.userId?.fullName || 'Student'}
+                        {selectedPayment.studentId?.fullName || selectedPayment.studentId?.userId?.fullName || selectedPayment.studentName || 'Student'}
                       </Text>
                       <Text style={styles.infoMeta}>
                         Card No: {selectedPayment.studentId?.studentIdCardNo} • 📞 {selectedPayment.studentId?.userId?.phone || 'N/A'}
@@ -486,13 +576,34 @@ export default function AdminDashboard() {
                       );
                     })()}
 
+                    {/* Rejection Reason Input (Optional) */}
+                    <Text style={[styles.proofHeaderLabel, { marginTop: 12 }]}>📝 REJECTION REASON (IF REJECTING)</Text>
+                    <TextInput
+                      style={{
+                        backgroundColor: '#F8FAFC',
+                        borderWidth: 1,
+                        borderColor: '#CBD5E1',
+                        borderRadius: 10,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        fontSize: 13.5,
+                        color: '#0F172A',
+                        marginBottom: 12,
+                      }}
+                      placeholder="Optional note (e.g. Unclear screenshot / Wrong UTR)"
+                      placeholderTextColor="#94A3B8"
+                      value={rejectReason}
+                      onChangeText={setRejectReason}
+                    />
+
                     {/* ACTION BUTTONS */}
                     <View style={styles.reviewModalActions}>
                       <TouchableOpacity
-                        style={[styles.modalActionBtn, styles.btnRejectModal]}
+                        style={[styles.modalActionBtn, styles.btnRejectModal, rejecting && styles.btnDisabled]}
+                        disabled={rejecting}
                         onPress={() => handleRejectPayment(selectedPayment)}
                       >
-                        <Text style={styles.btnTextModal}>REJECT REQUEST</Text>
+                        <Text style={styles.btnTextModal}>{rejecting ? 'REJECTING...' : 'REJECT REQUEST'}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity

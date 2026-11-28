@@ -20,6 +20,10 @@ export const connectDatabase = async (): Promise<void> => {
     await Seat.syncIndexes();
     await Locker.syncIndexes();
 
+    // Auto-run pending database migrations
+    const { runPendingMigrations } = require('../migrations/runner');
+    await runPendingMigrations();
+
     mongoose.connection.on('error', (err) => {
       logger.error('MongoDB connection error:', err);
     });

@@ -89,7 +89,7 @@ export default function StudentDashboard() {
 
       <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor="#6366F1" />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor="#6366F1" />}
       >
         {/* Banner / Library Status */}
         <View style={styles.bannerCard}>
@@ -115,6 +115,27 @@ export default function StudentDashboard() {
                 {notif.body ? <Text style={styles.notifBody}>{notif.body}</Text> : null}
               </View>
             ))}
+          </View>
+        )}
+
+        {/* Payment Rejection Strikes Warning Banner */}
+        {(student?.rejectionCount || 0) > 0 && (
+          <View
+            style={{
+              backgroundColor: '#FEF2F2',
+              borderWidth: 1.5,
+              borderColor: '#FCA5A5',
+              borderRadius: 12,
+              padding: 14,
+              marginBottom: 16,
+            }}
+          >
+            <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 13.5 }}>
+              ⚠️ PAYMENT REJECTION WARNING ({student.rejectionCount}/3 Strikes)
+            </Text>
+            <Text style={{ color: '#991B1B', fontSize: 12, marginTop: 4, lineHeight: 17 }}>
+              Your account currently has {student.rejectionCount} rejected payment proof(s). Reaching 3 strikes will automatically mark your membership INACTIVE and block portal access.
+            </Text>
           </View>
         )}
 

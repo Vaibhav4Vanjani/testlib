@@ -8,7 +8,20 @@ import { STUDENT_MENU } from '../../src/constants/menuItems';
 export default function StudyReportScreen() {
   const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
 
-  const { data, isLoading, refetch } = useQuery({
+  const shiftMonth = (delta: number) => {
+    const [yrStr, moStr] = selectedMonth.split('-');
+    const yr = parseInt(yrStr, 10);
+    const mo = parseInt(moStr, 10) - 1;
+    const nextDate = new Date(yr, mo + delta, 1);
+    const yyyy = nextDate.getFullYear();
+    const mm = String(nextDate.getMonth() + 1).padStart(2, '0');
+    setSelectedMonth(`${yyyy}-${mm}`);
+  };
+
+  const currentYYYYMM = new Date().toISOString().slice(0, 7);
+  const canGoNext = selectedMonth < currentYYYYMM;
+
+  const { data, isLoading } = useQuery({
     queryKey: ['monthly-study-report', selectedMonth],
     queryFn: async () => {
       const res = await apiRequest(`/attendance/monthly-report?month=${selectedMonth}`);
@@ -36,6 +49,42 @@ export default function StudyReportScreen() {
       <ScrollView contentContainerStyle={styles.content}>
       <Text style={styles.headerTitle}>Monthly Study Report</Text>
       <Text style={styles.subTitle}>Track your productivity and attendance consistency</Text>
+
+      {/* Month Switcher */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: '#FFFFFF',
+          borderRadius: 12,
+          padding: 10,
+          marginBottom: 16,
+          borderWidth: 1,
+          borderColor: '#E2E8F0',
+        }}
+      >
+        <TouchableOpacity
+          onPress={() => shiftMonth(-1)}
+          style={{ backgroundColor: '#F1F5F9', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 }}
+        >
+          <Text style={{ fontWeight: '800', color: '#0F172A', fontSize: 13 }}>◀ Prev</Text>
+        </TouchableOpacity>
+        <Text style={{ fontWeight: '800', color: '#1E40AF', fontSize: 15 }}>📅 {selectedMonth}</Text>
+        <TouchableOpacity
+          onPress={() => shiftMonth(1)}
+          disabled={!canGoNext}
+          style={{
+            backgroundColor: canGoNext ? '#F1F5F9' : '#F8FAFC',
+            paddingHorizontal: 14,
+            paddingVertical: 8,
+            borderRadius: 8,
+            opacity: canGoNext ? 1 : 0.4,
+          }}
+        >
+          <Text style={{ fontWeight: '800', color: '#0F172A', fontSize: 13 }}>Next ▶</Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Summary Cards */}
       <View style={styles.summaryRow}>

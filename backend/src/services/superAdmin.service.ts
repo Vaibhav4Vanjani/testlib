@@ -97,6 +97,7 @@ export class SuperAdminService {
     adminPassword?: string;
     saasPlanType?: 'MONTHLY' | 'YEARLY';
     saasAmount?: number;
+    enrolledDate?: string | Date;
   }): Promise<any> {
     let targetCode = payload.code ? payload.code.trim().toUpperCase() : '';
     if (!targetCode) {
@@ -137,9 +138,9 @@ export class SuperAdminService {
       ? payload.saasAmount
       : (planType === 'YEARLY' ? 12000 : 1200);
 
-    const onboardedDate = new Date();
-    // First payment is due on onboarding date
-    const firstDueDate = new Date(onboardedDate);
+    const enrolledDate = payload.enrolledDate ? new Date(payload.enrolledDate) : new Date();
+    // First payment is due on enrolled/onboarding date
+    const firstDueDate = new Date(enrolledDate);
 
     let library;
     let retries = 3;
@@ -157,7 +158,8 @@ export class SuperAdminService {
           status: LibraryStatus.OPEN,
           saasPlanType: planType,
           saasAmount: saasAmt,
-          saasOnboardedAt: onboardedDate,
+          saasOnboardedAt: enrolledDate,
+          enrolledDate,
           saasNextDueDate: firstDueDate,
           saasPaymentStatus: 'UP_TO_DATE',
         });
@@ -189,6 +191,7 @@ export class SuperAdminService {
       userId: adminUser._id,
       libraryId: library._id,
       designation: 'Library Manager',
+      enrolledDate,
     });
 
     // 3. Create Default Payment Plan for Library
@@ -230,6 +233,7 @@ export class SuperAdminService {
         code: library.code,
         address: library.address || 'N/A',
         contactPhone: library.contactPhone || 'N/A',
+        enrolledDate: library.enrolledDate || enrolledDate,
         saasPlanType: library.saasPlanType,
         saasAmount: library.saasAmount,
         saasNextDueDate: library.saasNextDueDate,
@@ -314,6 +318,7 @@ export class SuperAdminService {
           saasPaymentStatus: saasStatus,
           monthlyReceivable,
           yearlyReceivable,
+          enrolledDate: lib.enrolledDate || lib.saasOnboardedAt || lib.createdAt,
           activeStudentCount,
           totalStudentCount,
           paymentsReceived,
@@ -582,6 +587,7 @@ export class SuperAdminService {
       adminPhone?: string;
       saasPlanType?: 'MONTHLY' | 'YEARLY';
       saasAmount?: number;
+      enrolledDate?: string | Date;
     }
   ): Promise<any> {
     const library = await Library.findById(libraryId);
@@ -629,6 +635,18 @@ export class SuperAdminService {
       library.saasAmount = payload.saasAmount;
     }
 
+    if (payload.enrolledDate) {
+      const parsedEnrolledDate = new Date(payload.enrolledDate);
+      if (!isNaN(parsedEnrolledDate.getTime())) {
+        library.enrolledDate = parsedEnrolledDate;
+        library.saasOnboardedAt = parsedEnrolledDate;
+        if (adminProfile) {
+          adminProfile.enrolledDate = parsedEnrolledDate;
+          await adminProfile.save();
+        }
+      }
+    }
+
     await library.save();
 
     return {
@@ -639,6 +657,7 @@ export class SuperAdminService {
       saasPlanType: library.saasPlanType,
       saasAmount: library.saasAmount,
       saasNextDueDate: library.saasNextDueDate,
+      enrolledDate: library.enrolledDate,
     };
   }
 }

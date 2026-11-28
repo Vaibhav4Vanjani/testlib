@@ -18,6 +18,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { apiRequest } from '../../src/services/api.client';
+import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
@@ -189,6 +190,11 @@ export default function LockersScreen() {
       return;
     }
 
+    if (!utrNumber.trim()) {
+      Alert.alert('UTR Required', 'Please enter a valid UTR / Transaction Reference Number.');
+      return;
+    }
+
     if (!imageUri) {
       Alert.alert('Payment Proof Required', 'Please upload a screenshot of your payment receipt.');
       return;
@@ -257,7 +263,7 @@ export default function LockersScreen() {
   if (loadingLockers) {
     return (
       <View style={styles.loadingContainer}>
-        <StatusBar style="dark" backgroundColor="#FFFFFF" />
+        <StatusBar style="dark" />
         <ActivityIndicator size="large" color="#2563EB" />
       </View>
     );
@@ -268,7 +274,7 @@ export default function LockersScreen() {
   if (lockersError || isLockerDisabled) {
     return (
       <View style={styles.container}>
-        <StatusBar style="dark" backgroundColor="#FFFFFF" />
+        <StatusBar style="dark" />
         <HamburgerMenu title="Locker Reservation" role="STUDENT" items={STUDENT_MENU} />
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
           <Text style={{ fontSize: 48, marginBottom: 12 }}>🔒</Text>
@@ -466,7 +472,7 @@ export default function LockersScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style="dark" backgroundColor="#FFFFFF" />
+      <StatusBar style="dark" />
       <HamburgerMenu title="Locker Reservation" role="STUDENT" items={STUDENT_MENU} />
 
       <FlatList
@@ -488,7 +494,7 @@ export default function LockersScreen() {
                 There are no available lockers on Floor {selectedFloor} for the selected criteria.
               </Text>
             </View>
-          ) : null
+          ) : undefined
         }
         contentContainerStyle={styles.listContent}
         initialNumToRender={12}
@@ -506,7 +512,7 @@ export default function LockersScreen() {
       >
         {selectedLocker && (
           <View style={styles.modalOverlay}>
-            <StatusBar style="dark" backgroundColor="#FFFFFF" />
+            <StatusBar style="dark" />
             <SafeAreaView style={styles.modalSafeArea} edges={['top', 'bottom', 'left', 'right']}>
               <View style={styles.modalContainer}>
                 <View style={styles.modalHeader}>
@@ -608,7 +614,37 @@ export default function LockersScreen() {
                     />
                   </View>
 
-                  <Text style={styles.label}>UTR / Transaction Reference (Optional)</Text>
+                  {(paymentMaster?.upiId || paymentMaster?.qrCodeImage) && (
+                    <View
+                      style={{
+                        backgroundColor: '#F8FAFC',
+                        borderWidth: 1,
+                        borderColor: '#E2E8F0',
+                        borderRadius: 12,
+                        padding: 12,
+                        marginBottom: 14,
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: '#475569', marginBottom: 6 }}>
+                        SCAN LIBRARY PAYMENT QR OR PAY VIA UPI
+                      </Text>
+                      {paymentMaster?.qrCodeImage && getFullImageUrl(paymentMaster.qrCodeImage) ? (
+                        <Image
+                          source={{ uri: getFullImageUrl(paymentMaster.qrCodeImage)! }}
+                          style={{ width: 150, height: 150, borderRadius: 8, marginBottom: 8, backgroundColor: '#FFFFFF' }}
+                          resizeMode="contain"
+                        />
+                      ) : null}
+                      {paymentMaster?.upiId ? (
+                        <Text style={{ fontSize: 13, fontWeight: '800', color: '#1E40AF' }} selectable>
+                          UPI ID: {paymentMaster.upiId}
+                        </Text>
+                      ) : null}
+                    </View>
+                  )}
+
+                  <Text style={styles.label}>UTR / Transaction Reference *</Text>
                   <TextInput
                     style={styles.input}
                     placeholder="Enter 12-digit UTR or Transaction Ref"

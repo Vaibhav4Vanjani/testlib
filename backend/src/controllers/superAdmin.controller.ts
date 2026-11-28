@@ -16,6 +16,7 @@ const createLibrarySchema = z.object({
   adminPassword: z.string().optional(),
   saasPlanType: z.enum(['MONTHLY', 'YEARLY']).optional(),
   saasAmount: z.number().min(0).optional(),
+  enrolledDate: z.string().optional(),
 });
 
 export class SuperAdminController {
@@ -157,12 +158,13 @@ export class SuperAdminController {
   static async updateLocalAdminDetails(req: Request, res: Response, next: NextFunction) {
     try {
       const { libraryId } = req.params;
-      const { adminName, adminPhone, saasPlanType, saasAmount } = req.body;
+      const { adminName, adminPhone, saasPlanType, saasAmount, enrolledDate } = req.body;
       const result = await SuperAdminService.updateLocalAdminDetails(libraryId, {
         adminName,
         adminPhone,
         saasPlanType,
         saasAmount: saasAmount !== undefined ? parseFloat(saasAmount) : undefined,
+        enrolledDate,
       });
       return ApiResponse.success(res, result, result.message);
     } catch (error) {

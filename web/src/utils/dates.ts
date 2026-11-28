@@ -10,6 +10,31 @@ export function formatDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+export function formatDateDMY(dateInput?: Date | string | null): string {
+  if (!dateInput) return 'N/A';
+  let d: Date;
+  if (typeof dateInput === 'string') {
+    const clean = dateInput.split('T')[0];
+    const parts = clean.split('-').map((p) => parseInt(p, 10));
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      if (parts[0] > 1000) {
+        // YYYY-MM-DD -> DD-MM-YYYY
+        return `${String(parts[2]).padStart(2, '0')}-${String(parts[1]).padStart(2, '0')}-${parts[0]}`;
+      }
+      // DD-MM-YYYY
+      return clean;
+    }
+    d = new Date(dateInput);
+  } else {
+    d = dateInput;
+  }
+  if (isNaN(d.getTime())) return String(dateInput);
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  return `${day}-${month}-${year}`;
+}
+
 export function formatDisplayDate(dateStr?: string | Date): string {
   if (!dateStr) return 'N/A';
   if (typeof dateStr === 'string') {

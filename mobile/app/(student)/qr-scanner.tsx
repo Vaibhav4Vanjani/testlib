@@ -23,6 +23,12 @@ export default function QRScannerScreen() {
   });
 
   const isPending = sessionData?.state === 'PENDING';
+  const isApproved = sessionData?.state === 'APPROVED';
+  const isRejected = sessionData?.state === 'REJECTED';
+  const rejectionReason =
+    sessionData?.rejectedRequest?.rejectionReason ||
+    sessionData?.rejectionReason ||
+    'Rejected by Admin';
 
   if (!permission) {
     return <View style={styles.container} />;
@@ -86,8 +92,8 @@ export default function QRScannerScreen() {
   return (
     <View style={styles.container}>
       <CameraView
-        style={StyleSheet.absoluteFillObject}
-        onBarcodeScanned={(scanned || isPending) ? undefined : handleBarCodeScanned}
+        style={StyleSheet.absoluteFill}
+        onBarcodeScanned={(scanned || isPending || isApproved) ? undefined : handleBarCodeScanned}
         barcodeScannerSettings={{
           barcodeTypes: ['qr'],
         }}
@@ -114,8 +120,57 @@ export default function QRScannerScreen() {
               <Text style={styles.backBtnText}>◀ Back to Dashboard</Text>
             </TouchableOpacity>
           </View>
+        ) : isApproved ? (
+          <View style={styles.pendingCard}>
+            <Text style={[styles.pendingBadge, { backgroundColor: '#DCFCE7', color: '#166534' }]}>
+              🟢 ALREADY CHECKED IN
+            </Text>
+            <Text style={styles.pendingTitle}>Active Study Session</Text>
+            <Text style={styles.pendingSub}>
+              Checked in since{' '}
+              {sessionData?.activeSession?.checkInAt
+                ? new Date(sessionData.activeSession.checkInAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'N/A'}
+              . You can check out from your Student Dashboard when done.
+            </Text>
+
+            <TouchableOpacity style={styles.refreshBtn} onPress={() => refetchSession()} disabled={isRefetching}>
+              {isRefetching ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={styles.refreshBtnText}>🔄 REFRESH STATUS</Text>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.backBtn} onPress={() => router.replace('/(student)')}>
+              <Text style={styles.backBtnText}>◀ Return to Dashboard</Text>
+            </TouchableOpacity>
+          </View>
         ) : (
           <>
+            {isRejected && (
+              <View
+                style={{
+                  backgroundColor: 'rgba(220, 38, 38, 0.92)',
+                  padding: 12,
+                  borderRadius: 12,
+                  marginBottom: 16,
+                  maxWidth: 320,
+                  borderWidth: 1,
+                  borderColor: '#FCA5A5',
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13, textAlign: 'center' }}>
+                  ❌ PREVIOUS SCAN REJECTED
+                </Text>
+                <Text style={{ color: '#FEE2E2', fontSize: 12, textAlign: 'center', marginTop: 4 }}>
+                  Reason: "{rejectionReason}". Please scan the QR code again.
+                </Text>
+              </View>
+            )}
             <View style={styles.scanTarget} />
             <Text style={styles.instructionText}>
               Align the QR code displayed on your Study Centre screen within the frame

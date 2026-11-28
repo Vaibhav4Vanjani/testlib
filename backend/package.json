@@ -10,6 +10,7 @@
     "seed": "ts-node src/scripts/seed.ts",
     "seed:test": "ts-node src/scripts/seedTestData.ts",
     "clean:test": "ts-node src/scripts/seedTestData.ts --clean",
+    "migrate": "ts-node src/migrations/runner.ts",
     "lint": "eslint . --ext .ts"
   },
   "dependencies": {

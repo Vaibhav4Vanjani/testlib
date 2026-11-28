@@ -61,6 +61,10 @@ export function calculateSlotDurationHours(fromVal: string, toVal: string): numb
   return Math.max(1, effT - f);
 }
 
+const DEFAULT_LIBRARY_RATES = [400, 400, 400, 400, 800, 800, 800, 800, 1200, 1200, 1200, 1200];
+const DEFAULT_SEAT_RATES = [200, 200, 200, 200, 350, 350, 350, 350, 500, 500, 500, 500];
+const DEFAULT_LOCKER_RATES = [100, 100, 100, 100, 150, 150, 150, 150, 200, 200, 200, 200];
+
 export function calculateSlotPricing(
   paymentMaster: any,
   hours: number,
@@ -78,25 +82,29 @@ export function calculateSlotPricing(
   const effHours = Math.max(1, Math.min(12, hours));
   const idx = effHours - 1;
 
-  const libRates = paymentMaster?.libraryHourlyRates;
-  const libRate = Array.isArray(libRates) && libRates.length === 12
-    ? libRates[idx]
-    : (paymentMaster?.monthlyFee || 1200);
+  const libRates = Array.isArray(paymentMaster?.libraryHourlyRates) && paymentMaster.libraryHourlyRates.length === 12
+    ? paymentMaster.libraryHourlyRates
+    : DEFAULT_LIBRARY_RATES;
+  const libRate = libRates[idx] ?? (paymentMaster?.monthlyFee || 1200);
 
   let seatRate = 0;
-  if (hasSeat) {
-    const seatRates = paymentMaster?.seatHourlyRates;
-    seatRate = Array.isArray(seatRates) && seatRates.length === 12
-      ? seatRates[idx]
-      : (customSeatPrice || paymentMaster?.seatMonthlyFee || 500);
+  if (hasSeat && paymentMaster?.featureFlags?.enableReservedSeats !== false) {
+    const seatRates = Array.isArray(paymentMaster?.seatHourlyRates) && paymentMaster.seatHourlyRates.length === 12
+      ? paymentMaster.seatHourlyRates
+      : DEFAULT_SEAT_RATES;
+    seatRate = (customSeatPrice !== undefined && customSeatPrice !== null)
+      ? customSeatPrice
+      : (seatRates[idx] ?? (paymentMaster?.seatMonthlyFee || 500));
   }
 
   let lockerRate = 0;
-  if (hasLocker) {
-    const lockerRates = paymentMaster?.lockerHourlyRates;
-    lockerRate = Array.isArray(lockerRates) && lockerRates.length === 12
-      ? lockerRates[idx]
-      : (customLockerPrice || paymentMaster?.lockerMonthlyFee || 200);
+  if (hasLocker && paymentMaster?.featureFlags?.enableLockers !== false) {
+    const lockerRates = Array.isArray(paymentMaster?.lockerHourlyRates) && paymentMaster.lockerHourlyRates.length === 12
+      ? paymentMaster.lockerHourlyRates
+      : DEFAULT_LOCKER_RATES;
+    lockerRate = (customLockerPrice !== undefined && customLockerPrice !== null)
+      ? customLockerPrice
+      : (lockerRates[idx] ?? (paymentMaster?.lockerMonthlyFee || 200));
   }
 
   const libraryCharge = Math.round(libRate * months);

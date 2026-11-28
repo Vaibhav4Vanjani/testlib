@@ -18,6 +18,16 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
   const [adminPhone, setAdminPhone] = useState('');
   const [adminPassword, setAdminPassword] = useState('123456');
 
+  // Enrolled Date (Defaults to current date)
+  const getTodayDateString = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  const [enrolledDate, setEnrolledDate] = useState(getTodayDateString);
+
   // SaaS Billing Plan
   const [saasPlanType, setSaasPlanType] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [saasAmount, setSaasAmount] = useState('1200');
@@ -86,6 +96,7 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
         adminName: adminName.trim(),
         adminPhone: adminPhone.trim(),
         adminPassword: adminPassword.trim() || undefined,
+        enrolledDate: enrolledDate || undefined,
         saasPlanType,
         saasAmount: parseFloat(saasAmount) || (saasPlanType === 'YEARLY' ? 12000 : 1200),
       });
@@ -102,6 +113,7 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
             phone: creds.phone,
             email: creds.email,
             password: creds.password,
+            enrolledDate: creds.enrolledDate || enrolledDate,
           });
         } else {
           alert(`Library '${name}' onboarded successfully! 🎉`);
@@ -232,6 +244,17 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
                 value={adminPhone}
                 onChange={(e) => setAdminPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 maxLength={10}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Enrollment Date *</label>
+              <input
+                type="date"
+                className="form-input"
+                value={enrolledDate}
+                onChange={(e) => setEnrolledDate(e.target.value)}
                 required
               />
             </div>
@@ -372,6 +395,15 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
                 >
                   <Copy size={12} /> {copiedState === 'PASSWORD' ? 'Copied!' : 'Copy'}
                 </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F1F5F9', paddingTop: '8px' }}>
+                <div>
+                  <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 700, display: 'block' }}>ENROLLMENT DATE</span>
+                  <span style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                    📅 {new Date(onboardedResult.enrolledDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </span>
+                </div>
               </div>
             </div>
 

@@ -7,7 +7,7 @@ import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 
 export default function AdminQRDisplayScreen() {
-  const { data: qrData, isLoading, refetch, isRefetching } = useQuery({
+  const { data: qrData, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['admin-qr-code'],
     queryFn: async () => {
       const res = await apiRequest('/admin/qr-code');
@@ -24,7 +24,9 @@ export default function AdminQRDisplayScreen() {
       <HamburgerMenu title="Desk Attendance QR" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Daily Attendance Desk QR Code</Text>
+        <Text style={styles.title}>
+          {qrData?.libraryName ? `${qrData.libraryName} — Attendance QR` : 'Daily Attendance Desk QR Code'}
+        </Text>
         <Text style={styles.subtitle}>
           Students scan this QR code using their NextLib Mobile App for Check-In & Check-Out
         </Text>
@@ -32,6 +34,18 @@ export default function AdminQRDisplayScreen() {
         <View style={styles.qrCard}>
           {isLoading || isRefetching ? (
             <ActivityIndicator size="large" color="#2563EB" style={{ padding: 60 }} />
+          ) : isError ? (
+            <View style={{ alignItems: 'center', padding: 24 }}>
+              <Text style={styles.errorText}>
+                ⚠️ {(error as Error)?.message || 'Failed to load QR code'}
+              </Text>
+              <TouchableOpacity
+                style={[styles.refreshBtn, { marginTop: 10 }]}
+                onPress={() => refetch()}
+              >
+                <Text style={styles.refreshBtnText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : qrStringPayload ? (
             <View style={styles.qrWrapper}>
               <QRCode
@@ -40,6 +54,9 @@ export default function AdminQRDisplayScreen() {
                 color="#0F172A"
                 backgroundColor="#FFFFFF"
               />
+              <View style={styles.securityBadgeContainer}>
+                <Text style={styles.securityBadge}>🔒 SECURED • VALID FOR 1 DAY</Text>
+              </View>
             </View>
           ) : (
             <Text style={styles.errorText}>Failed to load QR code</Text>

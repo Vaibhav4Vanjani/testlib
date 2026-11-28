@@ -14,6 +14,7 @@ import {
   PieChart,
   Layers,
   ChevronRight,
+  Receipt,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Modal } from '../../components/UI/Modal';
@@ -402,6 +403,32 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </Link>
         )}
+        {/* Receipt Tile */}
+        <Link
+          to="/admin/receipts"
+          className="card card-hover"
+          style={{
+            padding: '16px',
+            textDecoration: 'none',
+            display: 'block',
+            cursor: 'pointer',
+            borderTop: '3.5px solid #0D9488',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px', color: '#64748B', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Receipt</span>
+            <div style={{ backgroundColor: '#CCFBF1', color: '#0D9488', padding: '7px', borderRadius: '10px' }}>
+              <Receipt size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: '26px', fontWeight: 900, color: '#0D9488', marginTop: '8px', letterSpacing: '-0.02em', display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+            {totalStudents} <span style={{ fontSize: '13px', fontWeight: 700, color: '#64748B' }}>receipts</span>
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #F1F5F9', paddingTop: '8px' }}>
+            <span>Download & Date Edit</span>
+            <span style={{ backgroundColor: '#CCFBF1', color: '#0F766E', padding: '1px 6px', borderRadius: '4px', fontWeight: 800 }}>PDF</span>
+          </div>
+        </Link>
 
         {/* Action Needed Summary */}
         <div

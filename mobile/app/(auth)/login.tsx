@@ -22,14 +22,17 @@ export default function LoginScreen() {
 
   const [phone, setPhone] = useState('7777777777');
   const [password, setPassword] = useState('Password123');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [availableLibraries, setAvailableLibraries] = useState<any[]>([]);
   const [libraryModalVisible, setLibraryModalVisible] = useState(false);
 
   const handleLogin = async (selectedLibId?: string) => {
-    if (!phone || !password) {
-      Alert.alert('Error', 'Please enter both phone number and password');
+    setErrorMsg(null);
+    if (!phone.trim() || !password) {
+      setErrorMsg('Please enter both phone number/email and password');
       return;
     }
 
@@ -38,7 +41,7 @@ export default function LoginScreen() {
       const res = await apiRequest('/auth/login', {
         method: 'POST',
         body: JSON.stringify({
-          phone,
+          phone: phone.trim(),
           password,
           selectedLibraryId: selectedLibId,
         }),
@@ -54,7 +57,18 @@ export default function LoginScreen() {
 
         setLibraryModalVisible(false);
         const { user, accessToken, refreshToken } = res.data;
-        await setAuth(user, accessToken, refreshToken);
+        const chosenLib = selectedLibId
+          ? availableLibraries.find((l) => l.libraryId === selectedLibId)
+          : undefined;
+        await setAuth(
+          {
+            ...user,
+            libraryName: user.libraryName || chosenLib?.libraryName,
+          },
+          accessToken,
+          refreshToken,
+          availableLibraries.length > 0 ? availableLibraries : undefined
+        );
 
         if (user.role === 'STUDENT') {
           router.replace('/(student)');
@@ -64,10 +78,14 @@ export default function LoginScreen() {
           router.replace('/(admin)/dashboard');
         }
       } else {
-        Alert.alert('Login Failed', res.error?.message || 'Invalid credentials');
+        const msg = res.error?.message || 'Invalid credentials';
+        setErrorMsg(msg);
+        Alert.alert('Login Failed', msg);
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Network error');
+      const msg = err.message || 'Network error';
+      setErrorMsg(msg);
+      Alert.alert('Error', msg);
     } finally {
       setLoading(false);
     }
@@ -81,6 +99,12 @@ export default function LoginScreen() {
       <View style={styles.card}>
         <Text style={styles.title}>NextLib</Text>
         <Text style={styles.subtitle}>Study Centre & Reading Room ERP</Text>
+
+        {errorMsg ? (
+          <View style={{ backgroundColor: 'rgba(239, 68, 68, 0.14)', borderWidth: 1, borderColor: '#EF4444', borderRadius: 10, padding: 10, marginBottom: 14 }}>
+            <Text style={{ color: '#FCA5A5', fontSize: 12.5, fontWeight: '600', textAlign: 'center' }}>⚠️ {errorMsg}</Text>
+          </View>
+        ) : null}
 
         <View style={styles.inputContainer}>
           <Text style={styles.label}>Phone Number or Email</Text>
@@ -96,14 +120,24 @@ export default function LoginScreen() {
 
         <View style={styles.inputContainer}>
           <Text style={styles.label}>Password</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter password"
-            placeholderTextColor="#64748B"
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-          />
+          <View style={{ position: 'relative', justifyContent: 'center' }}>
+            <TextInput
+              style={[styles.input, { paddingRight: 52 }]}
+              placeholder="Enter password"
+              placeholderTextColor="#64748B"
+              secureTextEntry={!showPassword}
+              value={password}
+              onChangeText={setPassword}
+            />
+            <TouchableOpacity
+              style={{ position: 'absolute', right: 12, paddingVertical: 6, paddingHorizontal: 4 }}
+              onPress={() => setShowPassword((prev) => !prev)}
+            >
+              <Text style={{ color: '#94A3B8', fontSize: 12, fontWeight: '700' }}>
+                {showPassword ? 'Hide' : 'Show'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         <TouchableOpacity

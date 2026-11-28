@@ -50,6 +50,14 @@ export default function StudentComplaintsScreen() {
     },
   });
 
+  const handleSubmit = () => {
+    if (!title.trim() || !description.trim()) {
+      Alert.alert('Validation Error', 'Please enter both issue summary and detailed description.');
+      return;
+    }
+    submitMutation.mutate();
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
@@ -99,7 +107,7 @@ export default function StudentComplaintsScreen() {
 
         <TouchableOpacity
           style={styles.submitBtn}
-          onPress={() => submitMutation.mutate()}
+          onPress={handleSubmit}
           disabled={submitMutation.isPending}
         >
           {submitMutation.isPending ? (

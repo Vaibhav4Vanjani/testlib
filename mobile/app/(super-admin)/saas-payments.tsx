@@ -10,20 +10,14 @@ import {
   Alert,
   Image,
   TextInput,
+  RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
-
-const SUPER_ADMIN_MENU = [
-  { label: 'Search Libraries', route: '/(super-admin)/libraries', icon: '🏛️', category: 'Library Operations' },
-  { label: 'Onboard New Library', route: '/(super-admin)/onboard-library', icon: '➕', category: 'Library Operations' },
-  { label: 'Local Admin Payments', route: '/(super-admin)/saas-payments', icon: '💳', category: 'Library Operations' },
-  { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
-  { label: 'Feature Entitlements', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
-];
+import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
 
 function formatDateDDMonthYYYY(dateString?: string) {
   if (!dateString) return 'N/A';
@@ -51,7 +45,7 @@ export default function SuperAdminSaaSPaymentsScreen() {
   const [processing, setProcessing] = useState(false);
 
   // Fetch SaaS Payments
-  const { data: payments, isLoading: paymentsLoading } = useQuery({
+  const { data: payments, isLoading: paymentsLoading, refetch: refetchPayments, isRefetching: refetchingPayments } = useQuery({
     queryKey: ['super-admin-saas-payments'],
     queryFn: async () => {
       const res = await apiRequest('/super-admin/saas-payments');
@@ -61,7 +55,7 @@ export default function SuperAdminSaaSPaymentsScreen() {
   });
 
   // Fetch Libraries for Defaulters View
-  const { data: libraries, isLoading: librariesLoading } = useQuery({
+  const { data: libraries, isLoading: librariesLoading, refetch: refetchLibs, isRefetching: refetchingLibs } = useQuery({
     queryKey: ['super-admin-libraries-summary'],
     queryFn: async () => {
       const res = await apiRequest('/super-admin/libraries/summary');
@@ -184,12 +178,23 @@ export default function SuperAdminSaaSPaymentsScreen() {
             onPress={() => setActiveTab('HISTORY')}
           >
             <Text style={[styles.tabText, activeTab === 'HISTORY' && styles.tabTextActive]}>
-              📜 All History
+              📜 All History ({payments?.length || 0})
             </Text>
           </TouchableOpacity>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refetchingPayments || refetchingLibs}
+              onRefresh={() => {
+                refetchPayments();
+                refetchLibs();
+              }}
+            />
+          }
+        >
           {/* TAB 1: PENDING APPROVALS */}
           {activeTab === 'PENDING' && (
             pendingPayments.length === 0 ? (
@@ -409,9 +414,9 @@ export default function SuperAdminSaaSPaymentsScreen() {
           </View>
 
           <View style={styles.imageContainerBox}>
-            {viewingPayment && getFullImageUrl(viewingPayment.proofImage) && !imageLoadError ? (
+            {viewingPayment && getFullImageUrl(viewingPayment.proofImage || viewingPayment.receiptImage) && !imageLoadError ? (
               <Image
-                source={{ uri: getFullImageUrl(viewingPayment.proofImage)! }}
+                source={{ uri: getFullImageUrl(viewingPayment.proofImage || viewingPayment.receiptImage)! }}
                 style={styles.fullImage}
                 resizeMode="contain"
                 onError={() => setImageLoadError(true)}

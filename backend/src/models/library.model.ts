@@ -28,6 +28,7 @@ export interface ILibrary extends Document {
   saasPlanType: 'MONTHLY' | 'YEARLY';
   saasAmount: number;
   saasOnboardedAt?: Date;
+  enrolledDate?: Date;
   saasNextDueDate?: Date;
   saasPaymentStatus: 'UP_TO_DATE' | 'PENDING_APPROVAL' | 'OVERDUE_DEFAULTER';
   createdAt: Date;
@@ -60,6 +61,7 @@ const LibrarySchema = new Schema<ILibrary>(
     saasPlanType: { type: String, enum: ['MONTHLY', 'YEARLY'], default: 'MONTHLY' },
     saasAmount: { type: Number, default: 1200 },
     saasOnboardedAt: { type: Date, default: Date.now },
+    enrolledDate: { type: Date, default: Date.now, index: true },
     saasNextDueDate: { type: Date, index: true },
     saasPaymentStatus: {
       type: String,

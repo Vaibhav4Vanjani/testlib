@@ -7,6 +7,7 @@ export interface IStudentProfile extends Document {
   studentIdCardNo: string;
   aadharNumber?: string;
   profilePicture?: string;
+  enrolledDate?: Date;
   fromDate?: Date;
   toDate?: Date;
   fromTime?: string;
@@ -36,6 +37,7 @@ const StudentProfileSchema = new Schema<IStudentProfile>(
     studentIdCardNo: { type: String, required: true },
     aadharNumber: { type: String, trim: true, default: null },
     profilePicture: { type: String, default: null },
+    enrolledDate: { type: Date, default: Date.now, index: true },
     fromDate: { type: Date },
     toDate: { type: Date },
     fromTime: { type: String, default: null },

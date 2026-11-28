@@ -1,18 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
-
-const SUPER_ADMIN_MENU = [
-  { label: 'Search Libraries', route: '/(super-admin)/libraries', icon: '🏛️', category: 'Library Operations' },
-  { label: 'Onboard New Library', route: '/(super-admin)/onboard-library', icon: '➕', category: 'Library Operations' },
-  { label: 'Platform Revenue', route: '/(super-admin)/analytics', icon: '📈', category: 'SaaS Platform Analytics' },
-  { label: 'Feature Entitlements', route: '/(super-admin)/feature-flags', icon: '⚡', category: 'SaaS Platform Analytics' },
-];
+import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
 
 export default function SuperAdminAnalyticsScreen() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['super-admin-earnings'],
     queryFn: async () => {
       const res = await apiRequest('/super-admin/earnings');
@@ -36,7 +30,10 @@ export default function SuperAdminAnalyticsScreen() {
     <View style={styles.container}>
       <HamburgerMenu title="Platform Earnings Analytics" role="SUPER_ADMIN" items={SUPER_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
+      >
         <Text style={styles.headerTitle}>Platform Financial Analytics</Text>
         <Text style={styles.subTitle}>SaaS platform earnings per month and library breakdown</Text>
 

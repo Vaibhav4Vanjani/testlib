@@ -32,6 +32,7 @@ export default function PaymentMasterScreen() {
 
   const [annualFee, setAnnualFee] = useState('12000');
   const [referralReward, setReferralReward] = useState('100');
+  const [upiId, setUpiId] = useState('');
 
   // Tab Selection for Hour-by-Hour Configuration
   const [activeCategory, setActiveCategory] = useState<'LIBRARY' | 'SEAT' | 'LOCKER'>('LIBRARY');
@@ -102,6 +103,7 @@ export default function PaymentMasterScreen() {
       }
       setAnnualFee((data.annualFee || data.yearlyFee)?.toString() || '12000');
       setReferralReward((data.referralRewardAmount ?? 100)?.toString());
+      setUpiId(data.upiId || '');
     }
   }, [data]);
 
@@ -159,6 +161,7 @@ export default function PaymentMasterScreen() {
         libraryHourlyRates: numLibrary,
         annualFee: parseFloat(annualFee) || 0,
         referralRewardAmount: parseFloat(referralReward) || 0,
+        upiId: upiId.trim(),
       };
 
       if (enableSeats) {
@@ -378,6 +381,15 @@ export default function PaymentMasterScreen() {
               value={referralReward}
               onChangeText={setReferralReward}
               placeholder="e.g. 100"
+            />
+
+            <Text style={styles.label}>Official Library UPI ID (For QR Payments)</Text>
+            <TextInput
+              style={styles.input}
+              autoCapitalize="none"
+              value={upiId}
+              onChangeText={setUpiId}
+              placeholder="e.g. library@upi"
             />
           </View>
 

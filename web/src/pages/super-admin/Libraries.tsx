@@ -20,7 +20,23 @@ export const SuperAdminLibraries: React.FC = () => {
   const [editAdminPhone, setEditAdminPhone] = useState('');
   const [editSaasPlanType, setEditSaasPlanType] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
   const [editSaasAmount, setEditSaasAmount] = useState('');
+  const [editEnrolledDate, setEditEnrolledDate] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
+
+  const formatEnrolledDate = (dateVal?: string | Date) => {
+    if (!dateVal) return 'N/A';
+    try {
+      const d = new Date(dateVal);
+      if (isNaN(d.getTime())) return 'N/A';
+      return d.toLocaleDateString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    } catch {
+      return 'N/A';
+    }
+  };
 
   const fetchLibraries = useCallback(async () => {
     setLoading(true);
@@ -58,6 +74,8 @@ export const SuperAdminLibraries: React.FC = () => {
     setEditAdminPhone(lib.adminPhone || '');
     setEditSaasPlanType(lib.saasPlanType || 'MONTHLY');
     setEditSaasAmount(String(lib.saasAmount || (lib.saasPlanType === 'YEARLY' ? 12000 : 1200)));
+    const rawDate = lib.enrolledDate || lib.saasOnboardedAt || lib.createdAt;
+    setEditEnrolledDate(rawDate ? new Date(rawDate).toISOString().split('T')[0] : '');
     setModalOpen(true);
   };
 
@@ -117,6 +135,7 @@ export const SuperAdminLibraries: React.FC = () => {
         adminPhone: editAdminPhone.trim(),
         saasPlanType: editSaasPlanType,
         saasAmount: parsedAmount,
+        enrolledDate: editEnrolledDate || undefined,
       });
 
       if (res.success) {
@@ -227,6 +246,9 @@ export const SuperAdminLibraries: React.FC = () => {
                     <div style={{ fontSize: '14px', fontWeight: 700, color: '#0F172A', marginTop: '2px' }}>
                       {lib.adminName} • 📞 {lib.adminPhone}
                     </div>
+                    <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                      📅 Enrolled: {formatEnrolledDate(lib.enrolledDate || lib.saasOnboardedAt || lib.createdAt)}
+                    </div>
                   </div>
                   <span
                     style={{
@@ -319,6 +341,17 @@ export const SuperAdminLibraries: React.FC = () => {
                 </div>
 
                 <div className="form-group">
+                  <label className="form-label">Enrolled Date *</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={editEnrolledDate}
+                    onChange={(e) => setEditEnrolledDate(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="form-group">
                   <label className="form-label">SaaS Subscription Plan Type *</label>
                   <div style={{ display: 'flex', gap: '12px' }}>
                     <button
@@ -385,6 +418,12 @@ export const SuperAdminLibraries: React.FC = () => {
                     <span className={`badge ${selectedLibrary.adminIsActive ? 'badge-success' : 'badge-danger'}`}>
                       {selectedLibrary.adminIsActive ? '🟢 ACTIVE' : '🔴 INACTIVE'}
                     </span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '13px', color: '#64748B' }}>Enrolled Date:</span>
+                    <strong style={{ fontSize: '14px', color: '#0F172A' }}>
+                      📅 {formatEnrolledDate(selectedLibrary.enrolledDate || selectedLibrary.saasOnboardedAt || selectedLibrary.createdAt)}
+                    </strong>
                   </div>
                 </div>
 

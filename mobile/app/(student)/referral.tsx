@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
 
 export default function ReferralScreen() {
   const router = useRouter();
+  const [copied, setCopied] = useState(false);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['student-referrals'],
@@ -71,9 +73,15 @@ export default function ReferralScreen() {
           <Text style={styles.codeValue}>{referralCode}</Text>
           <TouchableOpacity
             style={styles.shareBtn}
-            onPress={() => Alert.alert('Referral Code Copied!', `Code: ${referralCode}`)}
+            onPress={async () => {
+              if (!referralCode || referralCode === 'N/A') return;
+              await Clipboard.setStringAsync(referralCode);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+              Alert.alert('Referral Code Copied!', `Code "${referralCode}" copied to clipboard.`);
+            }}
           >
-            <Text style={styles.shareBtnText}>📋 COPY CODE</Text>
+            <Text style={styles.shareBtnText}>{copied ? '✅ COPIED!' : '📋 COPY CODE'}</Text>
           </TouchableOpacity>
         </View>
 
@@ -89,25 +97,27 @@ export default function ReferralScreen() {
           </View>
         </View>
 
-        {/* List of Referred Friends
-        <Text style={styles.sectionHeader}>Referred Students</Text>
+        {/* List of Referred Friends */}
+        <Text style={styles.sectionHeader}>Referred Students ({referrals.length})</Text>
         {referrals.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>You haven't referred any students yet. Share your code to get started!</Text>
           </View>
         ) : (
           referrals.map((ref: any, idx: number) => (
-            <View key={idx} style={styles.refCard}>
+            <View key={ref._id || idx} style={styles.refCard}>
               <View>
                 <Text style={styles.refName}>{ref.referredUserId?.fullName || 'Student'}</Text>
-                <Text style={styles.refDate}>{new Date(ref.createdAt).toLocaleDateString()}</Text>
+                <Text style={styles.refDate}>
+                  {ref.createdAt ? new Date(ref.createdAt).toLocaleDateString() : ''}
+                </Text>
               </View>
               <View style={[styles.statusBadge, ref.status === 'REWARDED' ? styles.bgRewarded : styles.bgPending]}>
-                <Text style={styles.statusText}>{ref.status}</Text>
+                <Text style={styles.statusText}>{ref.status || 'REWARDED'}</Text>
               </View>
             </View>
           ))
-        )} */}
+        )}
       </ScrollView>
     </View>
   );

@@ -1,16 +1,21 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiRequest } from '../../services/api.client';
 import { HOURLY_TIME_SLOTS, getValidToTimeSlots, calculateSlotDurationHours, calculateSlotPricing, parseTimeToHourNum } from '../../utils/timeSlots';
 import { SeatGrid, type ISeat } from '../../components/UI/SeatGrid';
 import { LockerGrid, type ILocker } from '../../components/UI/LockerGrid';
-import { Modal } from '../../components/UI/Modal';
-import { UserPlus, Upload, Copy, Calculator, Tag, AlertTriangle } from 'lucide-react';
+import { UserPlus, Upload, Calculator, Tag, AlertTriangle } from 'lucide-react';
 import { formatDate, addMonths, calculateExactMonthsAndDays } from '../../utils/dates';
 import { useToast } from '../../components/UI/Toast';
 import { SpinnerOverlay } from '../../components/UI/Spinner';
+import { useAuthStore } from '../../store/authStore';
+import { ReceiptModal } from '../../components/Receipt/ReceiptModal';
+import { type IReceiptData } from '../../utils/receiptPdf';
 
 export const AdminEnrollment: React.FC = () => {
   const toast = useToast();
+  const navigate = useNavigate();
+  const { user } = useAuthStore();
   const today = useMemo(() => new Date(), []);
   const defaultToDate = useMemo(() => addMonths(today, 1), [today]);
 
@@ -119,10 +124,10 @@ export const AdminEnrollment: React.FC = () => {
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'ONLINE_UPI' | 'BANK_TRANSFER'>('CASH');
   const [profileImageFile, setProfileImageFile] = useState<File | null>(null);
 
-  // Loading & Popup modal
+  // Loading & Receipt Modal
   const [loading, setLoading] = useState(false);
   const [loadingAmenities, setLoadingAmenities] = useState(false);
-  const [createdCredentialsModal, setCreatedCredentialsModal] = useState<any | null>(null);
+  const [completedReceipt, setCompletedReceipt] = useState<IReceiptData | null>(null);
 
   useEffect(() => {
     async function loadMasterData() {
@@ -289,14 +294,37 @@ export const AdminEnrollment: React.FC = () => {
 
       if (res.success && res.data) {
         toast.success('Student enrolled successfully! 🎉');
-        setCreatedCredentialsModal({
-          fullName,
-          phone,
-          email: res.data.email || `${phone}@nextlib.com`,
-          password: res.data.generatedPassword || 'Password123',
-          seatNumber: selectedSeatObj?.seatNumber,
-          lockerNumber: selectedLockerObj?.lockerNumber,
-        });
+
+        // Store full receipt details for modal preview and PDF download
+        const enrolledReceiptData: IReceiptData = {
+          receiptId: res.data.payment?._id || `RCP-${Date.now().toString().slice(-6)}`,
+          studentName: fullName,
+          phone: phone,
+          email: res.data.credentials?.email || res.data.user?.email || `${phone}@nextlib.com`,
+          password: res.data.credentials?.password || res.data.generatedPassword || 'Password123',
+          studentIdCardNo: res.data.profile?.studentIdCardNo || `CARD-${phone}`,
+          aadharNumber: aadharNumber || undefined,
+          enrolledDate: res.data.profile?.enrolledDate || fromDate || new Date(),
+          fromDate: fromDate,
+          toDate: toDate,
+          fromTime: fromTime,
+          toTime: toTime,
+          shiftHours: slotHours,
+          monthsCount: monthVal.parsed,
+          durationLabel: membershipDuration.durationLabel,
+          seatNumber: selectedSeatObj?.seatNumber ? String(selectedSeatObj.seatNumber) : 'Unreserved',
+          lockerNumber: selectedLockerObj?.lockerNumber ? String(selectedLockerObj.lockerNumber) : 'None',
+          baseFee: rawPricing.libraryCharge,
+          seatFee: rawPricing.seatCharge,
+          lockerFee: rawPricing.lockerCharge,
+          discountAmount: appliedReferral?.discountAmount || 0,
+          totalAmount: finalTotalFee,
+          paymentMode: paymentMode,
+          libraryName: user?.libraryName || 'NextLib Study Centre',
+          libraryCode: (user as any)?.libraryCode,
+        };
+
+        setCompletedReceipt(enrolledReceiptData);
 
         // Reset form
         setFullName('');
@@ -616,35 +644,13 @@ export const AdminEnrollment: React.FC = () => {
         </div>
       </form>
 
-      {/* SUCCESS CREDENTIALS MODAL */}
-      <Modal isOpen={!!createdCredentialsModal} onClose={() => setCreatedCredentialsModal(null)} title="Student Enrolled Successfully! 🎉">
-        {createdCredentialsModal && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <p style={{ fontSize: '14px', color: '#64748B' }}>
-              Student account created. Provide these login details to the student:
-            </p>
-
-            <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div><strong>Name:</strong> {createdCredentialsModal.fullName}</div>
-              <div><strong>Phone / Username:</strong> {createdCredentialsModal.phone}</div>
-              <div><strong>Initial Password:</strong> <code style={{ backgroundColor: '#EEF2FF', padding: '2px 6px', borderRadius: '4px', color: '#4F46E5' }}>{createdCredentialsModal.password}</code></div>
-              {createdCredentialsModal.seatNumber && <div><strong>Assigned Seat:</strong> Seat {createdCredentialsModal.seatNumber}</div>}
-              {createdCredentialsModal.lockerNumber && <div><strong>Assigned Locker:</strong> Locker {createdCredentialsModal.lockerNumber}</div>}
-            </div>
-
-            <button
-              className="btn btn-primary"
-              onClick={() => {
-                const info = `Name: ${createdCredentialsModal.fullName}\nPhone: ${createdCredentialsModal.phone}\nPassword: ${createdCredentialsModal.password}`;
-                navigator.clipboard.writeText(info);
-                toast.success('Student credentials copied to clipboard!');
-              }}
-            >
-              <Copy size={16} /> Copy Credentials
-            </button>
-          </div>
-        )}
-      </Modal>
+      {/* FULL ENROLLMENT RECEIPT MODAL WITH PDF DOWNLOAD */}
+      <ReceiptModal
+        isOpen={!!completedReceipt}
+        onClose={() => setCompletedReceipt(null)}
+        receiptData={completedReceipt}
+        onNavigateToReceipts={() => navigate('/admin/receipts')}
+      />
     </div>
   );
 };

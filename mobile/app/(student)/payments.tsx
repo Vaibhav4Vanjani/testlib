@@ -18,22 +18,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { apiRequest } from '../../src/services/api.client';
+import { getFullImageUrl } from '../../src/constants/config';
 
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
-
-// Available time slots from 06:00 AM to 11:00 PM (23:00)
-const TIME_SLOTS = [
-  '06:00', '07:00', '08:00', '09:00', '10:00', '11:00',
-  '12:00', '13:00', '14:00', '15:00', '16:00', '17:00',
-  '18:00', '19:00', '20:00', '21:00', '22:00', '23:00',
-];
-
-const timeToNumber = (t: string): number => {
-  const parts = t.split(':');
-  return parseInt(parts[0] || '0', 10) + parseInt(parts[1] || '0', 10) / 60;
-};
+import {
+  HOURLY_TIME_SLOTS,
+  getTimeSlotLabel,
+  parseTimeToHourNum,
+  getValidToTimeSlots,
+  calculateSlotDurationHours,
+  calculateSlotPricing,
+} from '../../src/utils/timeSlots';
+import { formatShiftTiming } from '../../src/utils/dates';
 
 export default function PaymentsScreen() {
   const queryClient = useQueryClient();
@@ -96,12 +94,7 @@ export default function PaymentsScreen() {
   const masterData = plans && typeof plans === 'object' && !Array.isArray(plans) ? plans : null;
   const historyList = Array.isArray(history) ? history : [];
 
-  // Hourly rates defaults
-  const baseHourlyRate = masterData?.hourlyRate || 20;
-  const defaultSeatRate = masterData?.seatHourlyRate || 10;
-  const defaultLockerRate = masterData?.lockerHourlyRate || 5;
-
-  // Process available seats
+  // Process available seats (real backend seats only)
   const availableSeats = useMemo(() => {
     const raw = Array.isArray(seatsData)
       ? seatsData
@@ -115,18 +108,10 @@ export default function PaymentsScreen() {
       (s: any) => !s.isDeleted && (s.status === 'AVAILABLE' || !s.status || String(s.status).toUpperCase() === 'AVAILABLE')
     );
 
-    if (filtered.length > 0) return sortItemsNaturally(filtered, 'seatNumber');
+    return sortItemsNaturally(filtered, 'seatNumber');
+  }, [seatsData]);
 
-    return [
-      { _id: 'fallback-seat-1', seatNumber: 'A-01', floor: 1, priceHourly: defaultSeatRate, status: 'AVAILABLE' },
-      { _id: 'fallback-seat-2', seatNumber: 'A-02', floor: 1, priceHourly: defaultSeatRate, status: 'AVAILABLE' },
-      { _id: 'fallback-seat-3', seatNumber: 'A-03', floor: 1, priceHourly: defaultSeatRate, status: 'AVAILABLE' },
-      { _id: 'fallback-seat-4', seatNumber: 'A-04', floor: 2, priceHourly: defaultSeatRate, status: 'AVAILABLE' },
-      { _id: 'fallback-seat-5', seatNumber: 'A-05', floor: 2, priceHourly: defaultSeatRate, status: 'AVAILABLE' },
-    ];
-  }, [seatsData, defaultSeatRate]);
-
-  // Process available lockers
+  // Process available lockers (real backend lockers only)
   const availableLockers = useMemo(() => {
     const raw = Array.isArray(lockersData)
       ? lockersData
@@ -140,26 +125,18 @@ export default function PaymentsScreen() {
       (l: any) => !l.isDeleted && (l.status === 'AVAILABLE' || !l.status || String(l.status).toUpperCase() === 'AVAILABLE')
     );
 
-    if (filtered.length > 0) return sortItemsNaturally(filtered, 'lockerNumber');
-
-    return [
-      { _id: 'fallback-locker-1', lockerNumber: 'L-01', floor: 1, priceHourly: defaultLockerRate, status: 'AVAILABLE' },
-      { _id: 'fallback-locker-2', lockerNumber: 'L-02', floor: 1, priceHourly: defaultLockerRate, status: 'AVAILABLE' },
-      { _id: 'fallback-locker-3', lockerNumber: 'L-03', floor: 1, priceHourly: defaultLockerRate, status: 'AVAILABLE' },
-      { _id: 'fallback-locker-4', lockerNumber: 'L-04', floor: 2, priceHourly: defaultLockerRate, status: 'AVAILABLE' },
-      { _id: 'fallback-locker-5', lockerNumber: 'L-05', floor: 2, priceHourly: defaultLockerRate, status: 'AVAILABLE' },
-    ];
-  }, [lockersData, defaultLockerRate]);
+    return sortItemsNaturally(filtered, 'lockerNumber');
+  }, [lockersData]);
 
   // Time Validation & Hours Calculation
-  const fromNum = timeToNumber(fromTime);
-  const toNum = timeToNumber(toTime);
+  const fromNum = parseTimeToHourNum(fromTime);
+  const toNum = parseTimeToHourNum(toTime);
   const isTimeValid = toNum >= fromNum + 1;
 
   const calculatedHours = useMemo(() => {
     if (!isTimeValid) return 1;
-    return Math.max(1, Math.ceil(toNum - fromNum));
-  }, [fromNum, toNum, isTimeValid]);
+    return calculateSlotDurationHours(fromTime, toTime);
+  }, [fromTime, toTime, isTimeValid]);
 
   // Month Duration Validation (Whole number integer check between 1 and 50)
   const isMonthsValid = /^\d+$/.test(monthsInput.trim()) && (() => {
@@ -179,51 +156,39 @@ export default function PaymentsScreen() {
     return availableLockers.find((l: any) => l._id === selectedLockerId);
   }, [wantLocker, selectedLockerId, availableLockers]);
 
-  const effectiveHours = Math.max(1, Math.min(12, calculatedHours));
+  const slotPricing = useMemo(() => {
+    return calculateSlotPricing(
+      masterData,
+      calculatedHours,
+      1,
+      wantSeat && !!selectedSeatObj,
+      wantLocker && !!selectedLockerObj,
+      selectedSeatObj?.priceMonthly,
+      selectedLockerObj?.priceMonthly
+    );
+  }, [masterData, calculatedHours, wantSeat, wantLocker, selectedSeatObj, selectedLockerObj]);
 
-  const baseLibraryRate = useMemo(() => {
-    const rates = masterData?.libraryHourlyRates;
-    if (Array.isArray(rates) && rates.length === 12) {
-      return rates[effectiveHours - 1] ?? 1200;
-    }
-    return masterData?.monthlyFee || 1200;
-  }, [masterData, effectiveHours]);
-
-  const seatRate = useMemo(() => {
-    if (!wantSeat) return 0;
-    const rates = masterData?.seatHourlyRates;
-    if (Array.isArray(rates) && rates.length === 12) {
-      return rates[effectiveHours - 1] ?? 500;
-    }
-    return selectedSeatObj?.priceMonthly || masterData?.seatMonthlyFee || 500;
-  }, [wantSeat, selectedSeatObj, masterData, effectiveHours]);
-
-  const lockerRate = useMemo(() => {
-    if (!wantLocker) return 0;
-    const rates = masterData?.lockerHourlyRates;
-    if (Array.isArray(rates) && rates.length === 12) {
-      return rates[effectiveHours - 1] ?? 200;
-    }
-    return selectedLockerObj?.priceMonthly || masterData?.lockerMonthlyFee || 200;
-  }, [wantLocker, selectedLockerObj, masterData, effectiveHours]);
-
-  const applicableMonthlyPlanAmount = useMemo(() => {
-    return baseLibraryRate + seatRate + lockerRate;
-  }, [baseLibraryRate, seatRate, lockerRate]);
+  const applicableMonthlyPlanAmount = slotPricing.subtotal;
 
   const calculatedTotal = useMemo(() => {
-    return Math.round(applicableMonthlyPlanAmount * validMonths);
-  }, [applicableMonthlyPlanAmount, validMonths]);
+    return calculateSlotPricing(
+      masterData,
+      calculatedHours,
+      validMonths,
+      wantSeat && !!selectedSeatObj,
+      wantLocker && !!selectedLockerObj,
+      selectedSeatObj?.priceMonthly,
+      selectedLockerObj?.priceMonthly
+    ).subtotal;
+  }, [masterData, calculatedHours, validMonths, wantSeat, wantLocker, selectedSeatObj, selectedLockerObj]);
 
   // Handle From Time Change
   const handleSelectFromTime = (time: string) => {
     setFromTime(time);
     setShowFromModal(false);
-    // Enforce toTime >= fromTime + 1hr
-    const newFromNum = timeToNumber(time);
-    if (toNum < newFromNum + 1) {
-      const validToSlot = TIME_SLOTS.find((t) => timeToNumber(t) >= newFromNum + 1) || TIME_SLOTS[TIME_SLOTS.length - 1];
-      setToTime(validToSlot);
+    const validTos = getValidToTimeSlots(time);
+    if (validTos.length > 0 && toNum < parseTimeToHourNum(time) + 1) {
+      setToTime(validTos[0].value);
     }
   };
 
@@ -274,8 +239,13 @@ export default function PaymentsScreen() {
       return;
     }
 
-    if (!imageUri && (!utrNumber || utrNumber.trim().length < 6)) {
-      Alert.alert('Payment Proof Required', 'Please upload a payment screenshot proof or enter a valid UTR number.');
+    if (!utrNumber.trim()) {
+      Alert.alert('UTR Required', 'Please enter a valid UPI UTR / Transaction Reference Number.');
+      return;
+    }
+
+    if (!imageUri) {
+      Alert.alert('Payment Proof Required', 'Please upload a screenshot proof of your payment.');
       return;
     }
 
@@ -283,8 +253,8 @@ export default function PaymentsScreen() {
     try {
       let pType = 'FEES';
       if (wantSeat && wantLocker) pType = 'COMBINED';
-      else if (wantSeat) pType = 'SEAT_RENT';
-      else if (wantLocker) pType = 'LOCKER_RENT';
+      else if (wantSeat) pType = 'SEAT';
+      else if (wantLocker) pType = 'LOCKER';
 
       const formData = new FormData();
       formData.append('amount', calculatedTotal.toString());
@@ -350,12 +320,23 @@ export default function PaymentsScreen() {
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {/* Reading Room Payment Info Card */}
-          {masterData?.upiId ? (
+          {(masterData?.upiId || masterData?.qrCodeImage) ? (
             <View style={styles.planCard}>
               <Text style={styles.planName}>Reading Room Payment Info</Text>
-              <Text style={{ marginTop: 6, fontSize: 15, fontWeight: '800', color: '#2563EB' }}>
-                Centre UPI ID: {masterData.upiId}
-              </Text>
+              {masterData?.qrCodeImage && getFullImageUrl(masterData.qrCodeImage) ? (
+                <View style={{ alignItems: 'center', marginTop: 10 }}>
+                  <Image
+                    source={{ uri: getFullImageUrl(masterData.qrCodeImage)! }}
+                    style={{ width: 170, height: 170, borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }}
+                    resizeMode="contain"
+                  />
+                </View>
+              ) : null}
+              {masterData?.upiId ? (
+                <Text style={{ marginTop: 8, fontSize: 15, fontWeight: '800', color: '#2563EB', textAlign: 'center' }} selectable>
+                  Centre UPI ID: {masterData.upiId}
+                </Text>
+              ) : null}
             </View>
           ) : null}
 
@@ -370,7 +351,7 @@ export default function PaymentsScreen() {
               <View style={styles.timeCol}>
                 <Text style={styles.subLabel}>From Time</Text>
                 <TouchableOpacity style={styles.pickerTrigger} onPress={() => setShowFromModal(true)}>
-                  <Text style={styles.pickerTriggerText}>{fromTime}</Text>
+                  <Text style={styles.pickerTriggerText}>{getTimeSlotLabel(fromTime)}</Text>
                   <Text style={styles.pickerArrow}>▼</Text>
                 </TouchableOpacity>
               </View>
@@ -378,7 +359,7 @@ export default function PaymentsScreen() {
               <View style={styles.timeCol}>
                 <Text style={styles.subLabel}>To Time</Text>
                 <TouchableOpacity style={styles.pickerTrigger} onPress={() => setShowToModal(true)}>
-                  <Text style={styles.pickerTriggerText}>{toTime}</Text>
+                  <Text style={styles.pickerTriggerText}>{getTimeSlotLabel(toTime)}</Text>
                   <Text style={styles.pickerArrow}>▼</Text>
                 </TouchableOpacity>
               </View>
@@ -532,7 +513,7 @@ export default function PaymentsScreen() {
               </View>
             ) : null}
 
-            <Text style={[styles.label, { marginTop: 10 }]}>UPI UTR / Transaction Ref No. (Optional if screenshot uploaded)</Text>
+            <Text style={[styles.label, { marginTop: 10 }]}>UPI UTR / Transaction Ref No. *</Text>
             <TextInput
               style={styles.input}
               placeholder="e.g. 324109852104"
@@ -566,8 +547,14 @@ export default function PaymentsScreen() {
               <View key={pay._id} style={styles.historyRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.historyAmount}>₹{pay.amount} ({pay.paymentType})</Text>
-                  {pay.hours ? <Text style={styles.utrText}>{pay.hours} hrs/day • {pay.months || 1} month(s)</Text> : null}
+                  {pay.hours ? (
+                    <Text style={styles.utrText}>
+                      {pay.hours} hrs/day • {typeof pay.months === 'number' && pay.months % 1 !== 0 ? pay.months.toFixed(2) : (pay.months || 1)} month(s)
+                      {pay.fromTime && pay.toTime ? ` (${formatShiftTiming(pay.fromTime, pay.toTime)})` : ''}
+                    </Text>
+                  ) : null}
                   {pay.utrNumber ? <Text style={styles.utrText}>UTR: {pay.utrNumber}</Text> : null}
+                  {pay.adminNotes ? <Text style={{ color: '#DC2626', fontSize: 11, marginTop: 2 }}>Note: {pay.adminNotes}</Text> : null}
                   <Text style={styles.historyDate}>{new Date(pay.createdAt).toLocaleDateString()}</Text>
                 </View>
                 <View style={[styles.badge, pay.status === 'APPROVED' ? styles.bgApproved : pay.status === 'PENDING' ? styles.bgPending : styles.bgRejected]}>
@@ -584,14 +571,14 @@ export default function PaymentsScreen() {
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>Select From Time</Text>
               <ScrollView style={{ maxHeight: 260 }}>
-                {TIME_SLOTS.slice(0, -1).map((time) => (
+                {HOURLY_TIME_SLOTS.slice(0, -1).map((slot) => (
                   <TouchableOpacity
-                    key={time}
-                    style={[styles.modalItem, fromTime === time && styles.selectedModalItem]}
-                    onPress={() => handleSelectFromTime(time)}
+                    key={slot.value}
+                    style={[styles.modalItem, fromTime === slot.value && styles.selectedModalItem]}
+                    onPress={() => handleSelectFromTime(slot.value)}
                   >
-                    <Text style={[styles.modalItemText, fromTime === time && styles.selectedModalItemText]}>
-                      {time}
+                    <Text style={[styles.modalItemText, fromTime === slot.value && styles.selectedModalItemText]}>
+                      {slot.label}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -606,14 +593,14 @@ export default function PaymentsScreen() {
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>Select To Time</Text>
               <ScrollView style={{ maxHeight: 260 }}>
-                {TIME_SLOTS.filter((t) => timeToNumber(t) >= fromNum + 1).map((time) => (
+                {getValidToTimeSlots(fromTime).map((slot) => (
                   <TouchableOpacity
-                    key={time}
-                    style={[styles.modalItem, toTime === time && styles.selectedModalItem]}
-                    onPress={() => handleSelectToTime(time)}
+                    key={slot.value}
+                    style={[styles.modalItem, toTime === slot.value && styles.selectedModalItem]}
+                    onPress={() => handleSelectToTime(slot.value)}
                   >
-                    <Text style={[styles.modalItemText, toTime === time && styles.selectedModalItemText]}>
-                      {time}
+                    <Text style={[styles.modalItemText, toTime === slot.value && styles.selectedModalItemText]}>
+                      {slot.label}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -628,24 +615,27 @@ export default function PaymentsScreen() {
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>Select Available Seat</Text>
               <ScrollView style={{ maxHeight: 280 }}>
-                {availableSeats.map((seat: any) => {
-                  const isSel = selectedSeatId === seat._id;
-                  const mRate = seat.priceMonthly || masterData?.seatMonthlyFee || 500;
-                  return (
-                    <TouchableOpacity
-                      key={seat._id}
-                      style={[styles.modalItem, isSel && styles.selectedModalItem]}
-                      onPress={() => {
-                        setSelectedSeatId(seat._id);
-                        setShowSeatModal(false);
-                      }}
-                    >
-                      <Text style={[styles.modalItemText, isSel && styles.selectedModalItemText]}>
-                        Seat #{seat.seatNumber} (Floor {seat.floor || 1})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                {availableSeats.length === 0 ? (
+                  <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 16 }}>No available seats found.</Text>
+                ) : (
+                  availableSeats.map((seat: any) => {
+                    const isSel = selectedSeatId === seat._id;
+                    return (
+                      <TouchableOpacity
+                        key={seat._id}
+                        style={[styles.modalItem, isSel && styles.selectedModalItem]}
+                        onPress={() => {
+                          setSelectedSeatId(seat._id);
+                          setShowSeatModal(false);
+                        }}
+                      >
+                        <Text style={[styles.modalItemText, isSel && styles.selectedModalItemText]}>
+                          Seat #{seat.seatNumber} (Floor {seat.floor || 1})
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
               </ScrollView>
             </View>
           </TouchableOpacity>
@@ -657,24 +647,27 @@ export default function PaymentsScreen() {
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>Select Available Locker</Text>
               <ScrollView style={{ maxHeight: 280 }}>
-                {availableLockers.map((locker: any) => {
-                  const isSel = selectedLockerId === locker._id;
-                  const mRate = locker.priceMonthly || masterData?.lockerMonthlyFee || 200;
-                  return (
-                    <TouchableOpacity
-                      key={locker._id}
-                      style={[styles.modalItem, isSel && styles.selectedModalItem]}
-                      onPress={() => {
-                        setSelectedLockerId(locker._id);
-                        setShowLockerModal(false);
-                      }}
-                    >
-                      <Text style={[styles.modalItemText, isSel && styles.selectedModalItemText]}>
-                        Locker #{locker.lockerNumber} (Floor {locker.floor || 1})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                {availableLockers.length === 0 ? (
+                  <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 16 }}>No available lockers found.</Text>
+                ) : (
+                  availableLockers.map((locker: any) => {
+                    const isSel = selectedLockerId === locker._id;
+                    return (
+                      <TouchableOpacity
+                        key={locker._id}
+                        style={[styles.modalItem, isSel && styles.selectedModalItem]}
+                        onPress={() => {
+                          setSelectedLockerId(locker._id);
+                          setShowLockerModal(false);
+                        }}
+                      >
+                        <Text style={[styles.modalItemText, isSel && styles.selectedModalItemText]}>
+                          Locker #{locker.lockerNumber} (Floor {locker.floor || 1})
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
               </ScrollView>
             </View>
           </TouchableOpacity>

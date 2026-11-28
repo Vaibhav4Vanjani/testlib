@@ -510,4 +510,31 @@ export class AdminController {
       next(error);
     }
   }
+
+  static async getEnrollmentReceipts(req: Request, res: Response, next: NextFunction) {
+    try {
+      const libraryId = req.user?.libraryId;
+      if (!libraryId) return ApiResponse.error(res, 'Library context required', 400);
+
+      const search = req.query.search as string;
+      const receipts = await AdminService.getEnrollmentReceipts(libraryId, search);
+      return ApiResponse.success(res, receipts, 'Enrollment receipts fetched successfully');
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async updateStudentEnrollmentDate(req: Request, res: Response, next: NextFunction) {
+    try {
+      const libraryId = req.user?.libraryId;
+      if (!libraryId) return ApiResponse.error(res, 'Library context required', 400);
+
+      const { studentProfileId } = req.params;
+      const { enrolledDate } = req.body;
+      const result = await AdminService.updateStudentEnrollmentDate(libraryId, studentProfileId, enrolledDate);
+      return ApiResponse.success(res, result, result.message);
+    } catch (error) {
+      next(error);
+    }
+  }
 }

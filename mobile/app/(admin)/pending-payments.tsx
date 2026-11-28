@@ -7,10 +7,14 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  Image,
+  Modal,
+  RefreshControl,
 } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { apiRequest } from '../../src/services/api.client';
+import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 
@@ -18,8 +22,10 @@ export default function PendingPaymentsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const [inactivatingId, setInactivatingId] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  const { data: dueStudents = [], isLoading, isError, error, refetch } = useQuery({
+  const { data: dueStudents = [], isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['admin-due-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/due-payments');
@@ -32,12 +38,45 @@ export default function PendingPaymentsScreen() {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 
-  // Strict Rule: Student appears in Pending Payment ONLY if Due Date < Today's Date (strictly past due)
+  // Strict Rule: Active/expired students whose Due Date < Today's Date
   const dueList = (Array.isArray(dueStudents) ? dueStudents : []).filter((s: any) => {
+    if (s.membershipStatus === 'INACTIVE' || s.status === 'INACTIVE') return false;
     if (!s.dueDate) return false;
     const dueTime = new Date(s.dueDate).getTime();
     return dueTime < startOfToday.getTime();
   });
+
+  const handleMarkInactive = (student: any) => {
+    Alert.alert(
+      'Mark Student Inactive',
+      `Mark "${student.studentName}" INACTIVE due to overdue fees? This blocks student portal login and frees reserved seats/lockers.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Mark Inactive',
+          style: 'destructive',
+          onPress: async () => {
+            setInactivatingId(student._id);
+            try {
+              const res = await apiRequest(`/admin/students/${student._id}/status`, 'PATCH', { status: 'INACTIVE' });
+              if (res.success) {
+                Alert.alert('Updated', `${student.studentName} marked as INACTIVE.`);
+                queryClient.invalidateQueries({ queryKey: ['admin-due-payments'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-students'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+              } else {
+                Alert.alert('Error', res.error?.message || 'Failed to mark inactive');
+              }
+            } catch (e: any) {
+              Alert.alert('Error', e?.message || 'Request failed');
+            } finally {
+              setInactivatingId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleSendReminder = async (student: any) => {
     try {
@@ -86,7 +125,10 @@ export default function PendingPaymentsScreen() {
     <View style={styles.container}>
       <HamburgerMenu title="Pending Payments" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
+      >
         <View style={styles.headerRow}>
           <View>
             <Text style={styles.headerTitle}>Pending Student Payments</Text>
@@ -122,17 +164,36 @@ export default function PendingPaymentsScreen() {
                   year: 'numeric',
                 })
               : 'Immediate';
+            const dueDayStart = student.dueDate ? new Date(student.dueDate) : null;
+            if (dueDayStart) dueDayStart.setHours(0, 0, 0, 0);
+            const daysOverdue = dueDayStart
+              ? Math.max(0, Math.floor((startOfToday.getTime() - dueDayStart.getTime()) / (1000 * 60 * 60 * 24)))
+              : 0;
+            const photoUrl = getFullImageUrl(student.profilePicture || student.profilePictureUrl);
 
             return (
               <View key={student._id} style={styles.card}>
                 <View style={styles.cardHeader}>
+                  <TouchableOpacity
+                    disabled={!photoUrl}
+                    onPress={() => photoUrl && setLightboxUrl(photoUrl)}
+                    style={{ marginRight: 10 }}
+                  >
+                    {photoUrl ? (
+                      <Image source={{ uri: photoUrl }} style={{ width: 42, height: 42, borderRadius: 21 }} />
+                    ) : (
+                      <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFF6FF', justifyContent: 'center', alignItems: 'center' }}>
+                        <Text style={{ fontWeight: '800', color: '#2563EB' }}>{(student.studentName || 'S').charAt(0).toUpperCase()}</Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.studentName}>{student.studentName}</Text>
                     <Text style={styles.studentMeta}>Card: {student.studentIdCardNo} • 📞 {student.studentPhone}</Text>
                   </View>
                   <View style={[styles.statusBadge, styles.badgeOverdue]}>
                     <Text style={[styles.statusText, styles.textOverdue]}>
-                      OVERDUE
+                      OVERDUE ({daysOverdue}d)
                     </Text>
                   </View>
                 </View>
@@ -154,9 +215,9 @@ export default function PendingPaymentsScreen() {
                   <Text style={styles.amountText}>₹{student.amount}</Text>
                 </View>
 
-                <View style={styles.actionRow}>
+                <View style={[styles.actionRow, { flexDirection: 'row', gap: 8 }]}>
                   <TouchableOpacity
-                    style={[styles.notifyBtn, sendingId === student._id && styles.btnDisabled]}
+                    style={[styles.notifyBtn, { flex: 1 }, sendingId === student._id && styles.btnDisabled]}
                     disabled={sendingId === student._id}
                     onPress={() => handleSendReminder(student)}
                     activeOpacity={0.8}
@@ -164,8 +225,20 @@ export default function PendingPaymentsScreen() {
                     {sendingId === student._id ? (
                       <ActivityIndicator color="#FFFFFF" size="small" />
                     ) : (
-                      <Text style={styles.notifyBtnText}>🔔 Send Notification Reminder</Text>
+                      <Text style={styles.notifyBtnText}>🔔 Send Reminder</Text>
                     )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', paddingHorizontal: 12, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
+                      inactivatingId === student._id && styles.btnDisabled,
+                    ]}
+                    disabled={inactivatingId === student._id}
+                    onPress={() => handleMarkInactive(student)}
+                  >
+                    <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 12 }}>
+                      {inactivatingId === student._id ? 'Wait...' : '🚫 Mark Inactive'}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -173,6 +246,18 @@ export default function PendingPaymentsScreen() {
           })
         )}
       </ScrollView>
+
+      <Modal visible={!!lightboxUrl} transparent animationType="fade" onRequestClose={() => setLightboxUrl(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <TouchableOpacity
+            onPress={() => setLightboxUrl(null)}
+            style={{ alignSelf: 'flex-end', backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, marginBottom: 12 }}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>✕ Close</Text>
+          </TouchableOpacity>
+          {lightboxUrl ? <Image source={{ uri: lightboxUrl }} style={{ width: '100%', height: 360, borderRadius: 12 }} resizeMode="contain" /> : null}
+        </View>
+      </Modal>
     </View>
   );
 }

@@ -9,6 +9,7 @@ export const LOCAL_ADMIN_MENU: IMenuItem[] = [
   { label: 'Dashboard', route: '/admin/dashboard', icon: 'LayoutDashboard', category: 'Overview' },
   { label: 'Search Students', route: '/admin/students', icon: 'Users', category: 'Student Management' },
   { label: 'Enroll Student', route: '/admin/enrollment', icon: 'UserPlus', category: 'Student Management' },
+  { label: 'Receipt', route: '/admin/receipts', icon: 'Receipt', category: 'Student Management' },
   { label: 'Entry/Exit Logs', route: '/admin/active-logs', icon: 'ClipboardList', category: 'Student Management' },
   { label: 'Pending Payments', route: '/admin/pending-payments', icon: 'Clock', category: 'Financial Management' },
   { label: 'Payment Approval', route: '/admin/payment-approvals', icon: 'CheckCircle2', category: 'Financial Management' },
