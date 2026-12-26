@@ -21,7 +21,9 @@ const enrollStudentSchema = z
     assignedSeatId: z.string().optional(),
     assignedLockerId: z.string().optional(),
     referredBy: z.string().optional(),
-    paymentMethod: z.enum(['CASH', 'UPI', 'CARD', 'ONLINE_GATEWAY', 'MANUAL_QR']).optional().default('CASH'),
+    referralCode: z.string().optional(),
+    paymentMethod: z.enum(['CASH', 'UPI', 'CARD', 'ONLINE_GATEWAY', 'MANUAL_QR']).optional(),
+    paymentMode: z.enum(['CASH', 'UPI', 'CARD', 'ONLINE_GATEWAY', 'MANUAL_QR']).optional(),
     totalAmount: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
     totalFee: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
     months: z.union([z.string(), z.number()]).optional().transform((val) => val ? parseFloat(String(val)) : undefined),
@@ -292,9 +294,13 @@ export class AdminController {
       }
 
       const validatedPayload = enrollStudentSchema.parse(req.body);
+      const effectivePaymentMethod = validatedPayload.paymentMethod || validatedPayload.paymentMode || 'CASH';
+      const effectiveReferredBy = validatedPayload.referredBy || validatedPayload.referralCode;
       const result = await AdminService.enrollStudent(libraryId, {
         ...req.body,
         ...validatedPayload,
+        paymentMethod: effectivePaymentMethod,
+        referredBy: effectiveReferredBy,
         profilePicturePath,
       });
       return ApiResponse.success(res, result, 'Student enrolled successfully');

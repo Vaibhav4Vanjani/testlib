@@ -18,6 +18,7 @@ import { apiRequest } from '../../src/services/api.client';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
 
 function formatDateDDMonthYYYY(dateString?: string) {
   if (!dateString) return 'N/A';
@@ -47,21 +48,23 @@ export default function SuperAdminSaaSPaymentsScreen() {
   // Fetch SaaS Payments
   const { data: payments, isLoading: paymentsLoading, refetch: refetchPayments, isRefetching: refetchingPayments } = useQuery({
     queryKey: ['super-admin-saas-payments'],
-    queryFn: async () => {
-      const res = await apiRequest('/super-admin/saas-payments');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch SaaS payments');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/super-admin/saas-payments', { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
+    staleTime: 20 * 1000,
   });
 
   // Fetch Libraries for Defaulters View
   const { data: libraries, isLoading: librariesLoading, refetch: refetchLibs, isRefetching: refetchingLibs } = useQuery({
     queryKey: ['super-admin-libraries-summary'],
-    queryFn: async () => {
-      const res = await apiRequest('/super-admin/libraries/summary');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch libraries summary');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/super-admin/libraries/summary', { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
+    staleTime: 20 * 1000,
   });
 
   const todayStart = new Date();
@@ -96,10 +99,10 @@ export default function SuperAdminSaaSPaymentsScreen() {
                 queryClient.invalidateQueries({ queryKey: ['super-admin-saas-payments'] });
                 queryClient.invalidateQueries({ queryKey: ['super-admin-libraries-summary'] });
               } else {
-                Alert.alert('Error', res.error?.message || 'Failed to approve payment.');
+                Alert.alert('Unable to Approve', getFriendlyErrorMessage(res.error, 'payment'));
               }
             } catch (err: any) {
-              Alert.alert('Error', err.message || 'An error occurred.');
+              Alert.alert('Unable to Approve', getFriendlyErrorMessage(err, 'payment'));
             } finally {
               setProcessing(false);
             }
@@ -124,10 +127,10 @@ export default function SuperAdminSaaSPaymentsScreen() {
         queryClient.invalidateQueries({ queryKey: ['super-admin-saas-payments'] });
         queryClient.invalidateQueries({ queryKey: ['super-admin-libraries-summary'] });
       } else {
-        Alert.alert('Error', res.error?.message || 'Failed to reject payment.');
+        Alert.alert('Unable to Reject', getFriendlyErrorMessage(res.error, 'payment'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An error occurred.');
+      Alert.alert('Unable to Reject', getFriendlyErrorMessage(err, 'payment'));
     } finally {
       setProcessing(false);
     }
@@ -146,13 +149,10 @@ export default function SuperAdminSaaSPaymentsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.container}>
       <HamburgerMenu title="Local Admin Payments" role="SUPER_ADMIN" items={SUPER_ADMIN_MENU} />
 
       <View style={styles.contentContainer}>
-        <Text style={styles.headerTitle}>Local Admin SaaS Payments</Text>
-        <Text style={styles.subTitle}>Approve subscription payments and manage payment defaulters</Text>
-
         {/* TABS HEADER */}
         <View style={styles.tabRow}>
           <TouchableOpacity
@@ -470,7 +470,7 @@ export default function SuperAdminSaaSPaymentsScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -480,8 +480,8 @@ const styles = StyleSheet.create({
   contentContainer: { flex: 1, padding: 16 },
   headerTitle: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
   subTitle: { fontSize: 13, color: '#64748B', marginTop: 4, marginBottom: 14 },
-  tabRow: { flexDirection: 'row', gap: 6, marginBottom: 14 },
-  tabBtn: { flex: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', paddingVertical: 10, borderRadius: 8, alignItems: 'center' },
+  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 14 },
+  tabBtn: { flexGrow: 1, minWidth: 96, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', paddingVertical: 10, paddingHorizontal: 8, borderRadius: 8, alignItems: 'center' },
   tabBtnActive: { backgroundColor: '#EFF6FF', borderColor: '#2563EB' },
   tabText: { fontSize: 12, fontWeight: '700', color: '#64748B' },
   tabTextActive: { color: '#1E40AF', fontWeight: '800' },
@@ -489,13 +489,13 @@ const styles = StyleSheet.create({
   emptyCard: { backgroundColor: '#FFFFFF', padding: 24, borderRadius: 12, borderWidth: 1, borderColor: '#E2E8F0', alignItems: 'center' },
   emptyText: { color: '#64748B', fontSize: 13 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', elevation: 2 },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10, gap: 8 },
-  libName: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
-  adminText: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  cardHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10, gap: 8 },
+  libName: { fontSize: 16, fontWeight: '800', color: '#0F172A', flexShrink: 1 },
+  adminText: { fontSize: 12, color: '#64748B', marginTop: 2, flexShrink: 1 },
   pendingBadge: { backgroundColor: '#FEF3C7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   pendingBadgeText: { color: '#B45309', fontWeight: '800', fontSize: 10 },
-  detailsGrid: { flexDirection: 'row', gap: 8, marginBottom: 10 },
-  detailBox: { flex: 1, backgroundColor: '#F8FAFC', padding: 10, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  detailsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  detailBox: { flex: 1, minWidth: 120, backgroundColor: '#F8FAFC', padding: 10, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' },
   detailLabel: { fontSize: 11, color: '#64748B', fontWeight: '700' },
   detailVal: { fontSize: 13, fontWeight: '800', color: '#0F172A', marginTop: 2 },
   refText: { fontSize: 12, color: '#475569', marginBottom: 10 },
@@ -542,13 +542,13 @@ const styles = StyleSheet.create({
   historyProofBtn: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignSelf: 'flex-start', marginVertical: 6 },
   historyProofBtnText: { color: '#2563EB', fontWeight: '800', fontSize: 12 },
   rejectionReasonText: { fontSize: 11, color: '#991B1B', fontWeight: '600', marginTop: 4 },
-  fullImageOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.95)', padding: 16, justifyContent: 'center' },
-  modalHeaderBox: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 10 },
-  modalLibTitle: { fontSize: 16, fontWeight: '800', color: '#FFFFFF' },
-  modalMetaSub: { fontSize: 12, color: '#94A3B8', marginTop: 2 },
-  closeImageBtn: { backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
-  closeImageText: { color: '#FFFFFF', fontWeight: '900', fontSize: 12 },
-  imageContainerBox: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0F172A', borderRadius: 16, overflow: 'hidden' },
+  fullImageOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', padding: 18, justifyContent: 'center' },
+  modalHeaderBox: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, backgroundColor: '#FFFFFF', padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0' },
+  modalLibTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  modalMetaSub: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  closeImageBtn: { backgroundColor: '#2563EB', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
+  closeImageText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  imageContainerBox: { height: 420, justifyContent: 'center', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: '#E2E8F0', padding: 8 },
   fullImage: { width: '100%', height: '100%' },
   imageErrorBox: { padding: 24, alignItems: 'center' },
   imageErrorIcon: { fontSize: 36, marginBottom: 10 },

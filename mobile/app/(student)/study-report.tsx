@@ -47,9 +47,6 @@ export default function StudyReportScreen() {
       <HamburgerMenu title="Monthly Study Hours Report" role="STUDENT" items={STUDENT_MENU} />
 
       <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.headerTitle}>Monthly Study Report</Text>
-      <Text style={styles.subTitle}>Track your productivity and attendance consistency</Text>
-
       {/* Month Switcher */}
       <View
         style={{

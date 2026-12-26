@@ -37,6 +37,9 @@ lerna-debug.log*
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+backend/public/uploads/*
+!backend/public/uploads/.gitkeep
+
 # IDE and OS files
 .vscode/*
 !.vscode/extensions.json

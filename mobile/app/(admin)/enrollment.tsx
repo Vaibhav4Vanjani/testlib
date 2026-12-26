@@ -15,19 +15,24 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
 import { useAuthStore } from '../../src/store/authStore';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
 import { ReceiptModal, type IReceiptData } from '../../src/components/ReceiptModal';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
 import {
   formatDate,
   formatDisplayDate,
+  formatDateDDMMMYYYY,
   addMonths,
   calculateExactMonthsAndDays,
 } from '../../src/utils/dates';
+import { FULL_NAME_MAX_LENGTH } from '../../src/utils/formatting';
 import * as Clipboard from 'expo-clipboard';
 
 import {
@@ -79,6 +84,7 @@ const WEEKDAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 export default function EnrollmentScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const today = useMemo(() => new Date(), []);
   const todayMidnight = useMemo(() => {
@@ -88,6 +94,7 @@ export default function EnrollmentScreen() {
   const defaultToDate = useMemo(() => addMonths(today, 1), [today]);
 
   const [fullName, setFullName] = useState('');
+  const [fullNameNotice, setFullNameNotice] = useState<string | null>(null);
   const [phone, setPhone] = useState('');
   const [aadharNumber, setAadharNumber] = useState('');
 
@@ -98,8 +105,6 @@ export default function EnrollmentScreen() {
   // Calendar Modal state
   const [showDatePickerModal, setShowDatePickerModal] = useState(false);
   const [datePickerTarget, setDatePickerTarget] = useState<'FROM' | 'TO'>('FROM');
-  const [calendarYear, setCalendarYear] = useState(today.getFullYear());
-  const [calendarMonth, setCalendarMonth] = useState(today.getMonth());
 
   const [profileImage, setProfileImage] = useState<{
     uri: string;
@@ -128,9 +133,11 @@ export default function EnrollmentScreen() {
   const [selectedSeatId, setSelectedSeatId] = useState<string | null>(null);
   const [selectedLockerId, setSelectedLockerId] = useState<string | null>(null);
 
-  // Floor Collapse/Expand states (Default Floor 1 expanded, others collapsed)
-  const [expandedSeatFloors, setExpandedSeatFloors] = useState<Record<number, boolean>>({ 1: true });
-  const [expandedLockerFloors, setExpandedLockerFloors] = useState<Record<number, boolean>>({ 1: true });
+  // Collapse/Expand states — Available Seats and Lockers start collapsed by default
+  const [seatsExpanded, setSeatsExpanded] = useState(false);
+  const [lockersExpanded, setLockersExpanded] = useState(false);
+  const [expandedSeatFloors, setExpandedSeatFloors] = useState<Record<number, boolean>>({});
+  const [expandedLockerFloors, setExpandedLockerFloors] = useState<Record<number, boolean>>({});
 
   // Created Credentials Modal State
   const [createdCredentials, setCreatedCredentials] = useState<{
@@ -312,50 +319,15 @@ export default function EnrollmentScreen() {
   // Open Calendar Picker Modal
   const openDatePicker = (target: 'FROM' | 'TO') => {
     setDatePickerTarget(target);
-    const currentStr = target === 'FROM' ? fromDate : toDate;
-    const parts = currentStr.trim().split('-').map(Number);
-    if (parts.length === 3 && !isNaN(parts[0])) {
-      setCalendarYear(parts[0]);
-      setCalendarMonth(parts[1] - 1);
-    } else {
-      setCalendarYear(today.getFullYear());
-      setCalendarMonth(today.getMonth());
-    }
     setShowDatePickerModal(true);
   };
 
-  // Check if calendar day is disabled
-  const isCalendarDayDisabled = useCallback(
-    (day: number): boolean => {
-      const cellDate = new Date(calendarYear, calendarMonth, day);
-      if (datePickerTarget === 'FROM') {
-        return cellDate < todayMidnight;
-      } else {
-        return cellDate < minAllowedToDate;
-      }
-    },
-    [calendarYear, calendarMonth, datePickerTarget, todayMidnight, minAllowedToDate]
-  );
-
-  // Check if prev month navigation is allowed
-  const canNavigatePrevMonth = useMemo(() => {
-    const minNavDate = datePickerTarget === 'FROM' ? todayMidnight : minAllowedToDate;
-    const navYear = minNavDate.getFullYear();
-    const navMonth = minNavDate.getMonth();
-    if (calendarYear < navYear) return false;
-    if (calendarYear === navYear && calendarMonth <= navMonth) return false;
-    return true;
-  }, [calendarYear, calendarMonth, datePickerTarget, todayMidnight, minAllowedToDate]);
-
   // Calendar Day Select Handler
-  const handleSelectCalendarDay = (day: number) => {
-    if (isCalendarDayDisabled(day)) return;
-
-    const d = new Date(calendarYear, calendarMonth, day);
-    const formatted = formatDate(d);
+  const handleSelectDateFromModal = (formatted: string) => {
     if (datePickerTarget === 'FROM') {
       setFromDate(formatted);
-      // Auto-adjust To Date if current To Date becomes invalid (< From Date + 1 month)
+      const fromParts = formatted.trim().split('-').map(Number);
+      const d = new Date(fromParts[0], fromParts[1] - 1, fromParts[2]);
       const newMinTo = addMonths(d, 1);
 
       const toParts = toDate.trim().split('-').map(Number);
@@ -366,23 +338,7 @@ export default function EnrollmentScreen() {
     } else {
       setToDate(formatted);
     }
-    setShowDatePickerModal(false);
   };
-
-  // Calendar Days Computation
-  const calendarDaysGrid = useMemo(() => {
-    const firstDayOfWeek = new Date(calendarYear, calendarMonth, 1).getDay();
-    const totalDaysInMonth = new Date(calendarYear, calendarMonth + 1, 0).getDate();
-
-    const days: Array<{ day: number | null; key: string }> = [];
-    for (let i = 0; i < firstDayOfWeek; i++) {
-      days.push({ day: null, key: `empty-${i}` });
-    }
-    for (let d = 1; d <= totalDaysInMonth; d++) {
-      days.push({ day: d, key: `day-${d}` });
-    }
-    return days;
-  }, [calendarYear, calendarMonth]);
 
   // Fetch enrollment options when dates or time slots change
   const fetchEnrollmentOptions = useCallback(async () => {
@@ -403,10 +359,6 @@ export default function EnrollmentScreen() {
         const lockerList: ILockerItem[] = res.data.lockers || [];
         setSeats(seatList);
         setLockers(lockerList);
-
-        // Default 1st floor expanded, others collapsed for space efficiency & fast rendering
-        setExpandedSeatFloors({ 1: true });
-        setExpandedLockerFloors({ 1: true });
       }
     } catch (err) {
       console.error('Failed to load enrollment options', err);
@@ -556,10 +508,37 @@ export default function EnrollmentScreen() {
     setExpandedLockerFloors((prev) => ({ ...prev, [fl]: !prev[fl] }));
   };
 
+  const formattedFromDate = useMemo(() => formatDateDDMMMYYYY(fromDate), [fromDate]);
+  const formattedToDate = useMemo(() => formatDateDDMMMYYYY(toDate), [toDate]);
+
+  const handleFullNameChange = useCallback((rawText: string) => {
+    const normalized = rawText.replace(/[\r\n]+/g, ' ');
+    if (normalized.length > FULL_NAME_MAX_LENGTH) {
+      setFullName(normalized.slice(0, FULL_NAME_MAX_LENGTH));
+      setFullNameNotice(`Full Name cannot exceed ${FULL_NAME_MAX_LENGTH} characters. Extra text was trimmed.`);
+      return;
+    }
+    setFullName(normalized);
+    if (fullNameNotice) {
+      setFullNameNotice(null);
+    }
+  }, [fullNameNotice]);
+
   const handleEnroll = async () => {
-    if (!fullName.trim() || fullName.trim().length < 2) {
+    const trimmedFullName = fullName.trim();
+    if (!trimmedFullName || trimmedFullName.length < 2) {
       Alert.alert('Validation Error', 'Please enter a valid full name (at least 2 characters).');
       return;
+    }
+
+    if (trimmedFullName.length > FULL_NAME_MAX_LENGTH || fullName.length > FULL_NAME_MAX_LENGTH) {
+      setFullNameNotice(`Full Name cannot exceed ${FULL_NAME_MAX_LENGTH} characters.`);
+      Alert.alert('Validation Error', `Full Name must be ${FULL_NAME_MAX_LENGTH} characters or fewer.`);
+      return;
+    }
+
+    if (trimmedFullName !== fullName) {
+      setFullName(trimmedFullName);
     }
 
     const phoneRegex = /^\d{10}$/;
@@ -581,61 +560,86 @@ export default function EnrollmentScreen() {
 
     setSubmitting(true);
     try {
-      const formData = new FormData();
-      formData.append('fullName', fullName.trim());
-      formData.append('phone', phone.trim());
-      if (aadharNumber.trim()) {
-        formData.append('aadharNumber', aadharNumber.trim());
-      }
-      formData.append('fromDate', fromDate.trim());
-      formData.append('toDate', toDate.trim());
-      formData.append('fromTime', fromTime.trim());
-      formData.append('toTime', toTime.trim());
-      formData.append('months', String(monthsFactor));
-      formData.append('paymentMethod', paymentMethod);
-      formData.append('dailyHours', String(calculatedHours));
-      formData.append('totalAmount', String(finalPayableAmount));
-      formData.append('totalFee', String(finalPayableAmount));
-
-      if (appliedReferral) {
-        formData.append('referredBy', appliedReferral.code);
-      } else if (referredByCode.trim()) {
-        formData.append('referredBy', referredByCode.trim().toUpperCase());
-      }
-
-      if (selectedSeatId) {
-        formData.append('seatId', selectedSeatId);
-        formData.append('assignedSeatId', selectedSeatId);
-      }
-
-      if (selectedLockerId) {
-        formData.append('lockerId', selectedLockerId);
-        formData.append('assignedLockerId', selectedLockerId);
-      }
+      const refCodeValue = appliedReferral ? appliedReferral.code : referredByCode.trim().toUpperCase();
+      let res: any;
 
       if (profileImage) {
+        const formData = new FormData();
+        formData.append('fullName', fullName.trim());
+        formData.append('phone', phone.trim());
+        if (aadharNumber.trim()) {
+          formData.append('aadharNumber', aadharNumber.trim());
+        }
+        formData.append('fromDate', fromDate.trim());
+        formData.append('toDate', toDate.trim());
+        formData.append('fromTime', fromTime.trim());
+        formData.append('toTime', toTime.trim());
+        formData.append('months', String(monthsFactor));
+        formData.append('paymentMethod', paymentMethod);
+        formData.append('dailyHours', String(calculatedHours));
+        formData.append('totalAmount', String(finalPayableAmount));
+        formData.append('totalFee', String(finalPayableAmount));
+        if (refCodeValue) formData.append('referredBy', refCodeValue);
+        if (selectedSeatId) {
+          formData.append('seatId', selectedSeatId);
+          formData.append('assignedSeatId', selectedSeatId);
+        }
+        if (selectedLockerId) {
+          formData.append('lockerId', selectedLockerId);
+          formData.append('assignedLockerId', selectedLockerId);
+        }
+
         const uriParts = profileImage.uri.split('.');
-        const fileExtension = uriParts[uriParts.length - 1];
+        const rawExt = (uriParts[uriParts.length - 1] || 'jpg').toLowerCase();
+        const normalizedExt = rawExt === 'png' || rawExt === 'webp' ? rawExt : 'jpeg';
+        const mimeType =
+          profileImage.type && profileImage.type.startsWith('image/')
+            ? profileImage.type
+            : `image/${normalizedExt}`;
+
         formData.append('profilePicture', {
           uri: profileImage.uri,
-          name: profileImage.fileName || `photo.${fileExtension}`,
-          type: profileImage.type || `image/${fileExtension}`,
+          name: profileImage.fileName || `photo.${rawExt}`,
+          type: mimeType,
         } as any);
-      }
 
-      const res = await apiRequest('/admin/enroll-student', {
-        method: 'POST',
-        body: formData,
-      });
+        res = await apiRequest('/admin/enroll-student', {
+          method: 'POST',
+          body: formData,
+        });
+      } else {
+        const jsonPayload: Record<string, any> = {
+          fullName: fullName.trim(),
+          phone: phone.trim(),
+          fromDate: fromDate.trim(),
+          toDate: toDate.trim(),
+          fromTime: fromTime.trim(),
+          toTime: toTime.trim(),
+          months: monthsFactor,
+          paymentMethod,
+          dailyHours: calculatedHours,
+          totalAmount: finalPayableAmount,
+          totalFee: finalPayableAmount,
+        };
+        if (aadharNumber.trim()) jsonPayload.aadharNumber = aadharNumber.trim();
+        if (refCodeValue) jsonPayload.referredBy = refCodeValue;
+        if (selectedSeatId) {
+          jsonPayload.seatId = selectedSeatId;
+          jsonPayload.assignedSeatId = selectedSeatId;
+        }
+        if (selectedLockerId) {
+          jsonPayload.lockerId = selectedLockerId;
+          jsonPayload.assignedLockerId = selectedLockerId;
+        }
+
+        res = await apiRequest('/admin/enroll-student', 'POST', jsonPayload);
+      }
 
       if (res.success && res.data) {
         const enrolledReceipt: IReceiptData = {
-          receiptId: res.data.payment?.idempotencyKey || res.data.payment?._id || `RCP-${Date.now().toString().slice(-6)}`,
+          receiptId: res.data.payment?.idempotencyKey || res.data.payment?._id || `NL-${Date.now().toString().slice(-6)}`,
           studentName: fullName.trim(),
           phone: phone.trim(),
-          email: res.data.credentials?.email || res.data.user?.email || `${phone.trim()}@nextlib.com`,
-          password: res.data.credentials?.password || res.data.generatedPassword,
-          studentIdCardNo: res.data.profile?.studentIdCardNo || `CARD-${phone.trim()}`,
           aadharNumber: aadharNumber.trim() || undefined,
           enrolledDate: res.data.profile?.enrolledDate || fromDate,
           fromDate,
@@ -645,24 +649,53 @@ export default function EnrollmentScreen() {
           shiftHours: calculatedHours,
           monthsCount: monthsFactor,
           durationLabel,
-          seatNumber: selectedSeatObj?.seatNumber || 'None',
-          lockerNumber: selectedLockerObj?.lockerNumber || 'None',
+          seatNumber: selectedSeatObj?.seatNumber || undefined,
+          lockerNumber: selectedLockerObj?.lockerNumber || undefined,
           baseFee: baseLibraryCharge,
           seatFee: seatCharge,
           lockerFee: lockerCharge,
           discountAmount: referralDiscount,
           totalAmount: res.data.payment?.amount ?? finalPayableAmount,
           paymentMode: paymentMethod,
-          libraryName: libraryInfo?.name || user?.libraryName || 'NextLib Study Center',
-          libraryCode: libraryInfo?.code || '',
-          libraryAddress: libraryInfo?.address || '',
-          libraryPhone: libraryInfo?.contactPhone || '',
+          paymentStatus: res.data.payment?.status || 'APPROVED',
+          transactionId: res.data.payment?.utrNumber || res.data.payment?._id,
+          libraryName: libraryInfo?.name || user?.libraryName || 'NextLib Study Centre',
+          libraryCode: libraryInfo?.code || undefined,
+          libraryAddress: libraryInfo?.address || undefined,
+          libraryPhone: libraryInfo?.contactPhone || undefined,
+          libraryLogoUrl: libraryInfo?.logoUrl || libraryInfo?.logo || undefined,
         };
+        if (res.data.credentials?.password || res.data.generatedPassword) {
+          setCreatedCredentials({
+            fullName: fullName.trim(),
+            phone: phone.trim(),
+            email: res.data.credentials?.email || res.data.user?.email || '',
+            password: res.data.credentials?.password || res.data.generatedPassword,
+            studentIdCardNo: res.data.profile?.studentIdCardNo,
+          });
+        }
         setReceiptData(enrolledReceipt);
         setShowReceiptModal(true);
 
+        // Invalidate admin dashboard & management caches immediately so returning shows live data
+        [
+          'admin-metrics',
+          'admin-active-payment-count',
+          'admin-due-payments',
+          'admin-earnings-overview',
+          'admin-dashboard-active-logs',
+          'admin-students',
+          'admin-receipts',
+          'seat-master-list',
+          'locker-master-list',
+          'active-students-list',
+        ].forEach((key) => {
+          queryClient.invalidateQueries({ queryKey: [key] });
+        });
+
         // Reset form
         setFullName('');
+        setFullNameNotice(null);
         setPhone('');
         setAadharNumber('');
         setProfileImage(null);
@@ -674,18 +707,18 @@ export default function EnrollmentScreen() {
         setToDate(formatDate(addMonths(new Date(), 1)));
         fetchEnrollmentOptions();
       } else {
-        Alert.alert('Enrollment Error', res.error?.message || 'Failed to enroll student');
+        Alert.alert('Enrollment Error', getFriendlyErrorMessage(res.error, 'submit'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An unexpected error occurred.');
+      Alert.alert('Enrollment Error', getFriendlyErrorMessage(err, 'submit'));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <HamburgerMenu title="Enroll Walk-in Student" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
+    <View style={styles.container}>
+      <HamburgerMenu title="Enroll Student" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -693,23 +726,20 @@ export default function EnrollmentScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Text style={styles.headerTitle}>Walk-in Student Enrollment</Text>
-          <Text style={styles.subTitle}>Register offline walk-in student with plan, seat, locker & payment</Text>
-
           <View style={styles.formCard}>
-            {/* Profile Picture Section */}
-            <Text style={styles.label}>Profile Picture (Optional)</Text>
-            <View style={styles.avatarSection}>
+            {/* Profile Picture Section (Centered) */}
+            <View style={styles.avatarSectionWrapper}>
+              <Text style={styles.avatarSectionTitle}>Profile Picture </Text>
               {profileImage ? (
                 <Image source={{ uri: profileImage.uri }} style={styles.avatarPreview} />
               ) : (
                 <View style={styles.avatarPlaceholder}>
                   <Text style={styles.avatarPlaceholderText}>
-                    {fullName ? fullName.charAt(0).toUpperCase() : '📷'}
+                    {fullName.trim() ? fullName.trim().charAt(0).toUpperCase() : '📷'}
                   </Text>
                 </View>
               )}
-              <View style={styles.avatarBtnContainer}>
+              <View style={styles.avatarBtnRow}>
                 <TouchableOpacity style={styles.pickImageBtn} onPress={handlePickImage}>
                   <Text style={styles.pickImageBtnText}>
                     {profileImage ? 'Change Photo' : 'Upload Photo'}
@@ -724,14 +754,35 @@ export default function EnrollmentScreen() {
             </View>
 
             {/* Full Name */}
-            <Text style={styles.label}>Full Name *</Text>
+            <View style={styles.labelRow}>
+              <Text style={[styles.label, { marginBottom: 0 }]}>Full Name *</Text>
+              <Text
+                style={[
+                  styles.charCounter,
+                  fullName.length >= FULL_NAME_MAX_LENGTH
+                    ? styles.charCounterLimit
+                    : fullName.length >= 90
+                      ? styles.charCounterWarn
+                      : null,
+                ]}
+              >
+                {fullName.length}/{FULL_NAME_MAX_LENGTH}
+              </Text>
+            </View>
             <TextInput
-              style={styles.input}
+              style={[styles.input, fullNameNotice ? styles.inputWarning : null, fullNameNotice ? { marginBottom: 4 } : null]}
               placeholder="e.g. Rahul Sharma"
               placeholderTextColor="#64748B"
               value={fullName}
-              onChangeText={setFullName}
+              onChangeText={handleFullNameChange}
+              maxLength={FULL_NAME_MAX_LENGTH}
+              multiline={false}
+              numberOfLines={1}
+              autoCapitalize="words"
             />
+            {fullNameNotice ? (
+              <Text style={styles.fieldValidationNote}>{fullNameNotice}</Text>
+            ) : null}
 
             {/* Phone Number */}
             <Text style={styles.label}>Phone Number *</Text>
@@ -746,7 +797,7 @@ export default function EnrollmentScreen() {
             />
 
             {/* Aadhar Card Number */}
-            <Text style={styles.label}>Aadhar Card Number (Optional)</Text>
+            <Text style={styles.label}>Aadhar Card Number </Text>
             <TextInput
               style={styles.input}
               placeholder="e.g. 123456789012"
@@ -759,10 +810,9 @@ export default function EnrollmentScreen() {
 
             {/* DATES & TIME SLOTS PICKER SECTION */}
             <View style={styles.sectionDivider} />
-            <Text style={styles.sectionTitle}>⏱️ Daily Study Time Slot & Membership Duration</Text>
+            <Text style={styles.sectionTitle}>Pick Time Slots</Text>
 
             {/* From Time & To Time Pickers */}
-            <Text style={styles.subLabel}>Daily Study Time Slot (Dropdowns):</Text>
             <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 12, fontWeight: '600', color: '#64748B', marginBottom: 4 }}>From Time 🕒</Text>
@@ -811,36 +861,6 @@ export default function EnrollmentScreen() {
               </View>
             </View>
 
-            {/* REAL-TIME TIME-SLOT CAPACITY INDICATOR CARD */}
-            {capacity && (
-              <View
-                style={{
-                  backgroundColor: '#EFF6FF',
-                  borderWidth: 1,
-                  borderColor: '#93C5FD',
-                  borderRadius: 12,
-                  padding: 14,
-                  marginBottom: 16,
-                }}
-              >
-                <Text style={{ fontSize: 13, fontWeight: '800', color: '#1E40AF', marginBottom: 6 }}>
-                  📊 Time Slot Capacity ({getTimeSlotLabel(fromTime)} → {getTimeSlotLabel(toTime)})
-                </Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 }}>
-                  {featureFlags.enableReservedSeats !== false && (
-                    <Text style={{ fontSize: 13, color: '#1E3A8A', fontWeight: '700' }}>
-                      🪑 Seats: <Text style={{ color: capacity.availableSeatsCount > 0 ? '#16A34A' : '#DC2626' }}>{capacity.availableSeatsCount} / {capacity.totalSeats}</Text>
-                    </Text>
-                  )}
-                  {featureFlags.enableLockers !== false && (
-                    <Text style={{ fontSize: 13, color: '#1E3A8A', fontWeight: '700' }}>
-                      🔒 Lockers: <Text style={{ color: capacity.availableLockersCount > 0 ? '#16A34A' : '#DC2626' }}>{capacity.availableLockersCount} / {capacity.totalLockers}</Text>
-                    </Text>
-                  )}
-                </View>
-              </View>
-            )}
-
             {/* Quick Preset Buttons */}
             <Text style={styles.subLabel}>Quick Duration Presets:</Text>
             <View style={styles.monthPresetsRow}>
@@ -888,127 +908,168 @@ export default function EnrollmentScreen() {
               </View>
             )}
 
-            {/* --- OPTIONAL SEAT RESERVATION (COMPACT FLOOR LAYOUT FOR 100+ SEATS) --- */}
+            {/* --- AVAILABLE SEATS (COLLAPSED BY DEFAULT) --- */}
             {featureFlags.enableReservedSeats !== false && (
               <>
                 <View style={styles.sectionDivider} />
-                <View style={styles.sectionTitleRow}>
-                  <Text style={styles.sectionTitle}>🪑 Optional Seat Reservation</Text>
-                  {selectedSeatObj && (
-                    <TouchableOpacity onPress={() => setSelectedSeatId(null)}>
-                      <Text style={styles.clearSelectionText}>Clear Seat Selection</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <TouchableOpacity
+                  style={styles.collapsibleSectionHeader}
+                  onPress={() => setSeatsExpanded((prev) => !prev)}
+                  activeOpacity={0.75}
+                >
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.sectionTitle}>
+                      Available Seats ({seats.filter((s) => s.status === 'AVAILABLE' && s.isAvailableInSlot !== false).length})
+                    </Text>
+                    <Text style={styles.collapsibleSubText}>
+                      {selectedSeatObj
+                        ? `Selected: Seat ${selectedSeatObj.seatNumber} (Floor ${selectedSeatObj.floor || 1})`
+                        : 'Optional — Tap to expand & pick a seat'}
+                    </Text>
+                  </View>
+                  <Text style={styles.floorExpandIcon}>
+                    {seatsExpanded ? '▲ Hide' : '▼ Show Seats'}
+                  </Text>
+                </TouchableOpacity>
 
-                {loadingOptions ? (
-                  <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
-                ) : seatFloorNumbers.length === 0 ? (
-                  <Text style={styles.noItemsText}>No available seats in library.</Text>
-                ) : (
-                  seatFloorNumbers.map((fl) => {
-                    const floorSeats = seatsByFloor[fl] || [];
-                    const isExpanded = expandedSeatFloors[fl] !== false;
+                {selectedSeatObj && (
+                  <TouchableOpacity onPress={() => setSelectedSeatId(null)} style={{ alignSelf: 'flex-start', marginBottom: 8 }}>
+                    <Text style={styles.clearSelectionText}>✕ Clear Seat Selection</Text>
+                  </TouchableOpacity>
+                )}
 
-                    return (
-                      <View key={`seat-floor-${fl}`} style={styles.floorGroupCard}>
-                        <TouchableOpacity style={styles.floorHeaderRow} onPress={() => toggleSeatFloorExpand(fl)}>
-                          <Text style={styles.floorHeaderTitle}>🏢 Floor {fl} ({floorSeats.length} Available Seats)</Text>
-                          <Text style={styles.floorExpandIcon}>{isExpanded ? '▲ Collapse' : '▼ View Seats'}</Text>
-                        </TouchableOpacity>
+                {seatsExpanded && (
+                  loadingOptions ? (
+                    <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
+                  ) : seatFloorNumbers.length === 0 ? (
+                    <Text style={styles.noItemsText}>No available seats in this time slot.</Text>
+                  ) : (
+                    seatFloorNumbers.map((fl) => {
+                      const floorSeats = seatsByFloor[fl] || [];
+                      const isFloorExpanded =
+                        seatFloorNumbers.length === 1
+                          ? expandedSeatFloors[fl] !== false
+                          : !!expandedSeatFloors[fl];
 
-                        {/* LAZY HIGH-PERFORMANCE RENDERING: Only mount items if expanded */}
-                        {isExpanded && (
-                          <View style={styles.compactItemsGrid}>
-                            {floorSeats.map((s) => {
-                              const isSelected = selectedSeatId === s._id;
-                              return (
-                                <TouchableOpacity
-                                  key={s._id}
-                                  style={[styles.compactPill, isSelected && styles.compactPillSelected]}
-                                  onPress={() => setSelectedSeatId(isSelected ? null : s._id)}
-                                >
-                                  <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
-                                    {s.seatNumber}
-                                  </Text>
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        )}
-                      </View>
-                    );
-                  })
+                      return (
+                        <View key={`seat-floor-${fl}`} style={styles.floorGroupCard}>
+                          <TouchableOpacity style={styles.floorHeaderRow} onPress={() => toggleSeatFloorExpand(fl)}>
+                            <Text style={styles.floorHeaderTitle}>Floor {fl} ({floorSeats.length} Available)</Text>
+                            <Text style={styles.floorExpandIcon}>{isFloorExpanded ? '▲ Collapse' : '▼ View Seats'}</Text>
+                          </TouchableOpacity>
+
+                          {isFloorExpanded && (
+                            <View style={styles.compactItemsGrid}>
+                              {floorSeats.map((s) => {
+                                const isSelected = selectedSeatId === s._id;
+                                return (
+                                  <TouchableOpacity
+                                    key={s._id}
+                                    style={[styles.compactPill, isSelected && styles.compactPillSelected]}
+                                    onPress={() => setSelectedSeatId(isSelected ? null : s._id)}
+                                  >
+                                    <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
+                                      {s.seatNumber}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })
+                  )
                 )}
               </>
             )}
 
-            {/* --- OPTIONAL LOCKER RESERVATION (COMPACT FLOOR LAYOUT FOR 100+ LOCKERS) --- */}
+            {/* --- AVAILABLE LOCKERS (COLLAPSED BY DEFAULT) --- */}
             {featureFlags.enableLockers !== false && (
               <>
                 <View style={styles.sectionDivider} />
-                <View style={styles.sectionTitleRow}>
-                  <Text style={styles.sectionTitle}>🔒 Optional Locker Reservation</Text>
-                  {selectedLockerObj && (
-                    <TouchableOpacity onPress={() => setSelectedLockerId(null)}>
-                      <Text style={styles.clearSelectionText}>Clear Locker Selection</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <TouchableOpacity
+                  style={styles.collapsibleSectionHeader}
+                  onPress={() => setLockersExpanded((prev) => !prev)}
+                  activeOpacity={0.75}
+                >
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.sectionTitle}>
+                      Available Lockers ({lockers.filter((l) => l.status === 'AVAILABLE' && l.isAvailableInSlot !== false).length})
+                    </Text>
+                    <Text style={styles.collapsibleSubText}>
+                      {selectedLockerObj
+                        ? `Selected: Locker ${selectedLockerObj.lockerNumber} (Floor ${selectedLockerObj.floor || 1})`
+                        : 'Optional — Tap to expand & pick a locker'}
+                    </Text>
+                  </View>
+                  <Text style={styles.floorExpandIcon}>
+                    {lockersExpanded ? '▲ Hide' : '▼ Show Lockers'}
+                  </Text>
+                </TouchableOpacity>
 
-                {loadingOptions ? (
-                  <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
-                ) : lockerFloorNumbers.length === 0 ? (
-                  <Text style={styles.noItemsText}>No available lockers in library.</Text>
-                ) : (
-                  lockerFloorNumbers.map((fl) => {
-                    const floorLockers = lockersByFloor[fl] || [];
-                    const isExpanded = expandedLockerFloors[fl] !== false;
+                {selectedLockerObj && (
+                  <TouchableOpacity onPress={() => setSelectedLockerId(null)} style={{ alignSelf: 'flex-start', marginBottom: 8 }}>
+                    <Text style={styles.clearSelectionText}>✕ Clear Locker Selection</Text>
+                  </TouchableOpacity>
+                )}
 
-                    return (
-                      <View key={`locker-floor-${fl}`} style={styles.floorGroupCard}>
-                        <TouchableOpacity style={styles.floorHeaderRow} onPress={() => toggleLockerFloorExpand(fl)}>
-                          <Text style={styles.floorHeaderTitle}>🏢 Floor {fl} ({floorLockers.length} Available Lockers)</Text>
-                          <Text style={styles.floorExpandIcon}>{isExpanded ? '▲ Collapse' : '▼ View Lockers'}</Text>
-                        </TouchableOpacity>
+                {lockersExpanded && (
+                  loadingOptions ? (
+                    <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
+                  ) : lockerFloorNumbers.length === 0 ? (
+                    <Text style={styles.noItemsText}>No available lockers in this time slot.</Text>
+                  ) : (
+                    lockerFloorNumbers.map((fl) => {
+                      const floorLockers = lockersByFloor[fl] || [];
+                      const isFloorExpanded =
+                        lockerFloorNumbers.length === 1
+                          ? expandedLockerFloors[fl] !== false
+                          : !!expandedLockerFloors[fl];
 
-                        {/* LAZY HIGH-PERFORMANCE RENDERING: Only mount items if expanded */}
-                        {isExpanded && (
-                          <View style={styles.compactItemsGrid}>
-                            {floorLockers.map((l) => {
-                              const isSelected = selectedLockerId === l._id;
-                              return (
-                                <TouchableOpacity
-                                  key={l._id}
-                                  style={[styles.compactPill, isSelected && styles.compactPillSelected]}
-                                  onPress={() => setSelectedLockerId(isSelected ? null : l._id)}
-                                >
-                                  <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
-                                    {l.lockerNumber}
-                                  </Text>
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        )}
-                      </View>
-                    );
-                  })
+                      return (
+                        <View key={`locker-floor-${fl}`} style={styles.floorGroupCard}>
+                          <TouchableOpacity style={styles.floorHeaderRow} onPress={() => toggleLockerFloorExpand(fl)}>
+                            <Text style={styles.floorHeaderTitle}>Floor {fl} ({floorLockers.length} Available)</Text>
+                            <Text style={styles.floorExpandIcon}>{isFloorExpanded ? '▲ Collapse' : '▼ View Lockers'}</Text>
+                          </TouchableOpacity>
+
+                          {isFloorExpanded && (
+                            <View style={styles.compactItemsGrid}>
+                              {floorLockers.map((l) => {
+                                const isSelected = selectedLockerId === l._id;
+                                return (
+                                  <TouchableOpacity
+                                    key={l._id}
+                                    style={[styles.compactPill, isSelected && styles.compactPillSelected]}
+                                    onPress={() => setSelectedLockerId(isSelected ? null : l._id)}
+                                  >
+                                    <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
+                                      {l.lockerNumber}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })
+                  )
                 )}
               </>
             )}
 
-            {/* --- REFERRAL COUPON (OPTIONAL) --- */}
+            {/* --- REFERRAL COUPON  --- */}
             {featureFlags.enableReferrals !== false && (
               <>
                 <View style={styles.sectionDivider} />
-                <Text style={styles.sectionTitle}>🏷️ Referred By (Optional Referral Coupon)</Text>
-                <Text style={styles.fieldDesc}>Enter coupon code generated by an existing student of this library.</Text>
+                <Text style={styles.sectionTitle}>Referred By</Text>
 
                 {appliedReferral ? (
                   <View style={styles.referralAppliedBanner}>
                     <View style={styles.referralAppliedTextContainer}>
-                      <Text style={styles.referralAppliedTitle}>🎉 Coupon {appliedReferral.code} Applied!</Text>
+                      <Text style={styles.referralAppliedTitle}>Coupon {appliedReferral.code} Applied!</Text>
                       <Text style={styles.referralAppliedSub}>
                         ₹{appliedReferral.discountAmount} discount applied via referral from {appliedReferral.referrerName}.
                       </Text>
@@ -1045,16 +1106,16 @@ export default function EnrollmentScreen() {
 
             {/* --- PAYMENT METHOD --- */}
             <View style={styles.sectionDivider} />
-            <Text style={styles.sectionTitle}>💳 Payment Method</Text>
+            <Text style={styles.sectionTitle}> Payment Method</Text>
             <View style={styles.monthPresetsRow}>
-              {(['UPI', 'CASH', 'CARD'] as const).map((method) => (
+              {(['UPI', 'CASH'] as const).map((method) => (
                 <TouchableOpacity
                   key={method}
                   style={[styles.paymentChip, paymentMethod === method && styles.paymentChipActive]}
                   onPress={() => setPaymentMethod(method)}
                 >
                   <Text style={[styles.paymentChipText, paymentMethod === method && styles.paymentChipTextActive]}>
-                    {method === 'UPI' ? '📱 UPI' : method === 'CASH' ? '💵 Cash' : '💳 Card'}
+                    {method === 'UPI' ? 'UPI' : method === 'CASH' ? 'Cash' : 'Card'}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -1062,10 +1123,18 @@ export default function EnrollmentScreen() {
 
             {/* --- TOTAL AMOUNT SUMMARY --- */}
             <View style={styles.summaryCard}>
-              <Text style={styles.summaryTitle}>Fee Summary & Total</Text>
+              <Text style={styles.summaryTitle}>Fee Summary</Text>
               <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabel}>Daily Study Time Slot:</Text>
-                <Text style={styles.summaryVal}>{getTimeSlotLabel(fromTime)} → {getTimeSlotLabel(toTime)} ({calculatedHours} hrs/day)</Text>
+                <Text style={styles.summaryLabel}>From Date:</Text>
+                <Text style={styles.summaryVal}>{formattedFromDate}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>To Date:</Text>
+                <Text style={styles.summaryVal}>{formattedToDate}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Time Slot:</Text>
+                <Text style={styles.summaryVal}>{getTimeSlotLabel(fromTime)} → {getTimeSlotLabel(toTime)}</Text>
               </View>
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabel}>Main Library Fee:</Text>
@@ -1095,9 +1164,20 @@ export default function EnrollmentScreen() {
 
               <View style={styles.summaryDivider} />
 
+              <Text style={styles.totalSectionHeading}>Total</Text>
               <View style={styles.summaryRow}>
                 <Text style={styles.totalLabel}>Total Payable Amount:</Text>
                 <Text style={styles.totalVal}>₹{finalPayableAmount}</Text>
+              </View>
+              <View style={styles.totalDatesRow}>
+                <View style={styles.totalDatePill}>
+                  <Text style={styles.totalDateLabel}>From: </Text>
+                  <Text style={styles.totalDateValue}>{formattedFromDate}</Text>
+                </View>
+                <View style={styles.totalDatePill}>
+                  <Text style={styles.totalDateLabel}>To: </Text>
+                  <Text style={styles.totalDateValue}>{formattedToDate}</Text>
+                </View>
               </View>
             </View>
 
@@ -1116,110 +1196,15 @@ export default function EnrollmentScreen() {
           </View>
         </ScrollView>
 
-        {/* --- INTERACTIVE CALENDAR DATE PICKER MODAL --- */}
-        <Modal visible={showDatePickerModal} transparent animationType="fade">
-          <View style={styles.modalOverlay}>
-            <View style={styles.calendarCard}>
-              <View style={styles.calendarHeaderRow}>
-                <TouchableOpacity
-                  style={[styles.calNavBtn, !canNavigatePrevMonth && styles.calNavBtnDisabled]}
-                  disabled={!canNavigatePrevMonth}
-                  onPress={() => {
-                    if (!canNavigatePrevMonth) return;
-                    if (calendarMonth === 0) {
-                      setCalendarMonth(11);
-                      setCalendarYear(calendarYear - 1);
-                    } else {
-                      setCalendarMonth(calendarMonth - 1);
-                    }
-                  }}
-                >
-                  <Text style={[styles.calNavBtnText, !canNavigatePrevMonth && styles.calNavBtnTextDisabled]}>◀</Text>
-                </TouchableOpacity>
-
-                <Text style={styles.calMonthTitle}>
-                  {MONTH_NAMES[calendarMonth]} {calendarYear}
-                </Text>
-
-                <TouchableOpacity
-                  style={styles.calNavBtn}
-                  onPress={() => {
-                    if (calendarMonth === 11) {
-                      setCalendarMonth(0);
-                      setCalendarYear(calendarYear + 1);
-                    } else {
-                      setCalendarMonth(calendarMonth + 1);
-                    }
-                  }}
-                >
-                  <Text style={styles.calNavBtnText}>▶</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Weekday Headers */}
-              <View style={styles.calWeekdayRow}>
-                {WEEKDAY_NAMES.map((w) => (
-                  <Text key={w} style={styles.calWeekdayText}>{w}</Text>
-                ))}
-              </View>
-
-              {/* Days Grid */}
-              <View style={styles.calDaysGrid}>
-                {calendarDaysGrid.map(({ day, key }) => {
-                  if (!day) {
-                    return <View key={key} style={styles.calDayCellEmpty} />;
-                  }
-
-                  const currentStr = datePickerTarget === 'FROM' ? fromDate : toDate;
-                  const [curY, curM, curD] = currentStr.trim().split('-').map(Number);
-                  const isSelected = curY === calendarYear && curM === calendarMonth + 1 && curD === day;
-                  const isDisabled = isCalendarDayDisabled(day);
-
-                  return (
-                    <TouchableOpacity
-                      key={key}
-                      style={[
-                        styles.calDayCell,
-                        isSelected && styles.calDayCellSelected,
-                        isDisabled && styles.calDayCellDisabled,
-                      ]}
-                      disabled={isDisabled}
-                      onPress={() => !isDisabled && handleSelectCalendarDay(day)}
-                    >
-                      <Text
-                        style={[
-                          styles.calDayText,
-                          isSelected && styles.calDayTextSelected,
-                          isDisabled && styles.calDayTextDisabled,
-                        ]}
-                      >
-                        {day}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Modal Actions Footer */}
-              <View style={styles.calFooterRow}>
-                <TouchableOpacity
-                  style={styles.calTodayBtn}
-                  onPress={() => {
-                    setCalendarYear(today.getFullYear());
-                    setCalendarMonth(today.getMonth());
-                    handleSelectCalendarDay(today.getDate());
-                  }}
-                >
-                  <Text style={styles.calTodayBtnText}>Select Today</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity style={styles.calCloseBtn} onPress={() => setShowDatePickerModal(false)}>
-                  <Text style={styles.calCloseBtnText}>Close</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </Modal>
+        {/* --- SHARED CALENDAR DATE PICKER MODAL --- */}
+        <DatePickerModal
+          visible={showDatePickerModal}
+          title={datePickerTarget === 'FROM' ? 'Select From Date' : 'Select To Date'}
+          value={datePickerTarget === 'FROM' ? fromDate : toDate}
+          minDate={datePickerTarget === 'FROM' ? formatDate(todayMidnight) : formatDate(minAllowedToDate)}
+          onSelect={handleSelectDateFromModal}
+          onClose={() => setShowDatePickerModal(false)}
+        />
 
         {/* --- SUCCESS CREATED CREDENTIALS MODAL --- */}
         <Modal visible={showCredentialsModal} transparent animationType="fade" statusBarTranslucent>
@@ -1323,6 +1308,14 @@ export default function EnrollmentScreen() {
             setShowReceiptModal(false);
             router.push('/(admin)/receipts');
           }}
+          onViewCredentials={
+            createdCredentials
+              ? () => {
+                  setShowReceiptModal(false);
+                  setShowCredentialsModal(true);
+                }
+              : undefined
+          }
         />
 
         {/* From Time Dropdown Modal */}
@@ -1397,7 +1390,7 @@ export default function EnrollmentScreen() {
           </TouchableOpacity>
         </Modal>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1431,25 +1424,98 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     marginBottom: 14,
   },
-  avatarSection: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  avatarPreview: { width: 64, height: 64, borderRadius: 32 },
+  labelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  charCounter: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  charCounterWarn: {
+    color: '#D97706',
+  },
+  charCounterLimit: {
+    color: '#DC2626',
+  },
+  inputWarning: {
+    borderColor: '#D97706',
+  },
+  fieldValidationNote: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#B45309',
+    marginBottom: 12,
+  },
+  avatarSectionWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    marginBottom: 18,
+  },
+  avatarSectionTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  avatarPreview: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+  },
   avatarPlaceholder: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#E2E8F0',
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  avatarPlaceholderText: { fontSize: 24, fontWeight: '700', color: '#64748B' },
-  avatarBtnContainer: { marginLeft: 14 },
-  pickImageBtn: { backgroundColor: '#2563EB', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
+  avatarPlaceholderText: { fontSize: 28, fontWeight: '700', color: '#64748B' },
+  avatarBtnRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  pickImageBtn: { backgroundColor: '#2563EB', paddingHorizontal: 16, paddingVertical: 9, borderRadius: 8 },
   pickImageBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  removeImageBtn: { marginTop: 6 },
-  removeImageBtnText: { color: '#DC2626', fontSize: 12, fontWeight: '600' },
+  removeImageBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  removeImageBtnText: { color: '#DC2626', fontSize: 13, fontWeight: '700' },
   sectionDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 18 },
-  sectionTitleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  sectionTitleRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 },
+  collapsibleSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 8,
+  },
+  collapsibleSubText: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A', flexShrink: 1, marginBottom: 8 },
   clearSelectionText: { fontSize: 12, fontWeight: '700', color: '#DC2626' },
   monthPresetsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   monthChip: {
@@ -1507,9 +1573,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
-  floorHeaderTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
-  floorExpandIcon: { fontSize: 12, color: '#2563EB', fontWeight: '700' },
+  floorHeaderTitle: { fontSize: 13, fontWeight: '800', color: '#0F172A', flex: 1, flexShrink: 1 },
+  floorExpandIcon: { fontSize: 12, color: '#2563EB', fontWeight: '700', flexShrink: 0 },
 
   compactItemsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   compactPill: {
@@ -1548,14 +1615,41 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   summaryTitle: { fontSize: 14, fontWeight: '800', color: '#0F172A', marginBottom: 10 },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  summaryLabel: { fontSize: 13, color: '#475569' },
-  summaryVal: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 6 },
+  summaryLabel: { fontSize: 13, color: '#475569', flexShrink: 1 },
+  summaryVal: { fontSize: 13, fontWeight: '700', color: '#0F172A', flexShrink: 1, textAlign: 'right' },
   summaryLabelGreen: { fontSize: 13, color: '#15803D', fontWeight: '700' },
   summaryValGreen: { fontSize: 14, fontWeight: '800', color: '#166534' },
-  summaryDivider: { height: 1, backgroundColor: '#CBD5E1', marginVertical: 8 },
+  summaryDivider: { height: 1, backgroundColor: '#CBD5E1', marginVertical: 10 },
+  totalSectionHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#475569',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 4,
+  },
   totalLabel: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
   totalVal: { fontSize: 18, fontWeight: '900', color: '#2563EB' },
+  totalDatesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 6,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  totalDatePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  totalDateLabel: { fontSize: 12, fontWeight: '600', color: '#475569' },
+  totalDateValue: { fontSize: 12, fontWeight: '800', color: '#1E3A8A' },
   referralInputRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   referralInput: { flex: 1, marginBottom: 0, fontWeight: '800', letterSpacing: 1, color: '#1E3A8A' },
   applyReferralBtn: { backgroundColor: '#2563EB', borderRadius: 8, paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center' },
@@ -1613,8 +1707,8 @@ const styles = StyleSheet.create({
   calNavBtnText: { fontSize: 14, color: '#2563EB', fontWeight: '800' },
   calNavBtnTextDisabled: { color: '#94A3B8' },
   calMonthTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
-  calWeekdayRow: { flexDirection: 'row', justifyContent: 'space-around', marginBottom: 8 },
-  calWeekdayText: { width: 36, textAlign: 'center', fontSize: 12, fontWeight: '700', color: '#64748B' },
+  calWeekdayRow: { flexDirection: 'row', justifyContent: 'flex-start', marginBottom: 8 },
+  calWeekdayText: { width: '14.28%', textAlign: 'center', fontSize: 12, fontWeight: '700', color: '#64748B' },
   calDaysGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start' },
   calDayCellEmpty: { width: '14.28%', height: 36 },
   calDayCell: {

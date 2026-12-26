@@ -15,7 +15,8 @@ import {
   Platform,
   RefreshControl,
 } from 'react-native';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
@@ -24,6 +25,11 @@ import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { getFullImageUrl } from '../../src/constants/config';
 import { useDebounce } from '../../src/hooks/useDebounce';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { sortItemsNaturally } from '../../src/utils/sorting';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
 import {
   HOURLY_TIME_SLOTS,
   getTimeSlotLabel,
@@ -65,6 +71,136 @@ function formatDate(dateStr?: string | Date): string {
   return `${dayStr}-${month}-${year}`;
 }
 
+function isStudentExpiredHelper(student: any): boolean {
+  if (!student) return false;
+  if (student.membershipStatus === 'EXPIRED') return true;
+  const expiryDate = student.toDate || student.membershipExpiresAt || student.validTo;
+  if (!expiryDate) return false;
+  const exp = new Date(expiryDate);
+  if (isNaN(exp.getTime())) return false;
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  return exp.getTime() < todayStart.getTime();
+}
+
+interface StudentCardItemProps {
+  item: any;
+  enableReservedSeats: boolean;
+  enableLockers: boolean;
+  attendanceLoadingId: string | null;
+  onSelect: (student: any) => void;
+  onCheckIn: (id: string) => void;
+  onCheckOut: (id: string) => void;
+  onExtend: (student: any) => void;
+  onResetPassword: (student: any) => void;
+}
+
+const StudentCardItem = React.memo(function StudentCardItem({
+  item,
+  enableReservedSeats,
+  enableLockers,
+  attendanceLoadingId,
+  onSelect,
+  onCheckIn,
+  onCheckOut,
+  onExtend,
+  onResetPassword,
+}: StudentCardItemProps) {
+  const expired = isStudentExpiredHelper(item);
+  const isInactive = item.membershipStatus === 'INACTIVE';
+  const isActive = item.membershipStatus === 'ACTIVE' && !expired;
+  const isCheckedIn = item.isCheckedIn || !!item.activeAttendanceSession;
+  const isAttPending = !!item.pendingAttendanceRequest;
+  const imgUrl = getFullImageUrl(item.profilePictureUrl || item.profilePicture);
+
+  return (
+    <TouchableOpacity style={styles.studentCard} onPress={() => onSelect(item)} activeOpacity={0.7}>
+      <View style={styles.studentHeader}>
+        <View style={styles.studentHeaderLeft}>
+          {imgUrl ? (
+            <Image source={{ uri: imgUrl }} style={styles.cardAvatar} />
+          ) : (
+            <View style={styles.cardAvatarFallback}>
+              <Text style={styles.cardAvatarText}>
+                {(item.userId?.fullName || 'S').slice(0, 2).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.studentName} numberOfLines={2} ellipsizeMode="tail">
+              {formatStudentDisplayName(item.userId?.fullName)}
+            </Text>
+          </View>
+        </View>
+
+        <View style={[styles.badge, isActive ? styles.bgActive : isInactive ? styles.bgInactive : styles.bgExpired]}>
+          <Text style={[styles.badgeText, isActive ? styles.textActive : isInactive ? styles.textInactive : styles.textExpired]}>
+            {isInactive ? 'INACTIVE' : expired ? 'EXPIRED' : item.membershipStatus}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={styles.detailText}>📞 Phone: {item.userId?.phone || 'N/A'}</Text>
+      <Text style={styles.detailText}>🪪 Aadhaar: {item.aadharNumber || 'N/A'}</Text>
+      <Text style={styles.detailText}>
+        🗓️ Plan: {item.monthsCount || 1} Month(s) ({formatDate(item.fromDate)} to {formatDate(item.toDate || item.membershipExpiresAt)})
+      </Text>
+      <Text style={[styles.detailText, { marginTop: 4, fontWeight: '700', color: isCheckedIn ? '#15803D' : isAttPending ? '#B45309' : '#64748B' }]}>
+        {isCheckedIn ? '🟢 Checked In' : isAttPending ? '⏳ Attendance Pending' : '⚪ Checked Out'}
+      </Text>
+
+      {(enableReservedSeats || enableLockers) && (
+        <View style={styles.miniMetaRow}>
+          {enableReservedSeats && (
+            <Text style={styles.miniMetaText}>
+              🪑 Seat: {item.currentSeatId ? `Floor ${item.currentSeatId.floor || 1} (S-${item.currentSeatId.seatNumber})` : 'None'}
+            </Text>
+          )}
+          {enableLockers && (
+            <Text style={styles.miniMetaText}>
+              🔒 Locker: {item.currentLockerId ? `Floor ${item.currentLockerId.floor || 1} (L-${item.currentLockerId.lockerNumber})` : 'None'}
+            </Text>
+          )}
+        </View>
+      )}
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+        {item.membershipStatus === 'ACTIVE' && !expired && (
+          isCheckedIn ? (
+            <TouchableOpacity
+              style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
+              disabled={attendanceLoadingId === item._id}
+              onPress={() => onCheckOut(item._id)}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#DC2626' }}>
+                {attendanceLoadingId === item._id ? '...' : '🚪 Check Out'}
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={{ backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
+              disabled={attendanceLoadingId === item._id}
+              onPress={() => onCheckIn(item._id)}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#15803D' }}>
+                {attendanceLoadingId === item._id ? '...' : '🟢 Check In'}
+              </Text>
+            </TouchableOpacity>
+          )
+        )}
+        <TouchableOpacity
+          style={{ backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
+          onPress={() => onExtend(item)}
+        >
+          <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#1D4ED8' }}>⏳ Extend</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.tapToViewHint}>Tap card for complete profile details ➔</Text>
+    </TouchableOpacity>
+  );
+});
+
 export default function AdminStudentsScreen() {
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ status?: string }>();
@@ -85,6 +221,7 @@ export default function AdminStudentsScreen() {
   const [extendMonths, setExtendMonths] = useState('1');
   const [extendToDate, setExtendToDate] = useState('');
   const [currentSavedToDate, setCurrentSavedToDate] = useState('');
+  const [showExtendDatePicker, setShowExtendDatePicker] = useState(false);
   const [extendingPlan, setExtendingPlan] = useState(false);
 
   // Quick Reset Password modal state
@@ -99,11 +236,16 @@ export default function AdminStudentsScreen() {
   const [editPassword, setEditPassword] = useState('');
   const [editFromDate, setEditFromDate] = useState('');
   const [editToDate, setEditToDate] = useState('');
+  const [editDatePickerTarget, setEditDatePickerTarget] = useState<'FROM' | 'TO' | null>(null);
   const [editSelectedSeatId, setEditSelectedSeatId] = useState<string | null>(null);
   const [editSelectedLockerId, setEditSelectedLockerId] = useState<string | null>(null);
   const [availableSeatsForEdit, setAvailableSeatsForEdit] = useState<any[]>([]);
   const [availableLockersForEdit, setAvailableLockersForEdit] = useState<any[]>([]);
   const [loadingEditAmenities, setLoadingEditAmenities] = useState(false);
+  const [editSeatsExpanded, setEditSeatsExpanded] = useState(false);
+  const [editLockersExpanded, setEditLockersExpanded] = useState(false);
+  const [editExpandedSeatFloors, setEditExpandedSeatFloors] = useState<Record<number, boolean>>({});
+  const [editExpandedLockerFloors, setEditExpandedLockerFloors] = useState<Record<number, boolean>>({});
   const [recordExtensionPayment, setRecordExtensionPayment] = useState(true);
   const [editProfileImage, setEditProfileImage] = useState<{
     uri: string;
@@ -122,12 +264,36 @@ export default function AdminStudentsScreen() {
   >({});
   const [now, setNow] = useState(Date.now());
 
+  const hasActiveTempPasswords = Object.keys(tempPasswordMap).length > 0;
   useEffect(() => {
+    if (!hasActiveTempPasswords) return;
     const timer = setInterval(() => {
-      setNow(Date.now());
+      const current = Date.now();
+      setNow(current);
+      setTempPasswordMap((prev) => {
+        const next: Record<string, { password: string; expiresAt: number }> = {};
+        let changed = false;
+        Object.entries(prev).forEach(([k, v]) => {
+          if (v.expiresAt > current) {
+            next[k] = v;
+          } else {
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasActiveTempPasswords]);
+
+  useEffect(() => {
+    if (params.status) {
+      const normalized = String(params.status).toUpperCase();
+      if (['ALL', 'ACTIVE', 'INACTIVE', 'EXPIRED'].includes(normalized)) {
+        setStatusFilter(normalized as 'ALL' | 'ACTIVE' | 'INACTIVE' | 'EXPIRED');
+      }
+    }
+  }, [params.status]);
 
   const getTempPasswordInfo = (studentId?: string) => {
     if (!studentId || !tempPasswordMap[studentId]) return null;
@@ -149,81 +315,86 @@ export default function AdminStudentsScreen() {
     });
   };
 
-  const debouncedSearch = useDebounce(search, 350);
-  const [page, setPage] = useState(1);
-  const [studentList, setStudentList] = useState<any[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [isFetchingMore, setIsFetchingMore] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
+  const debouncedSearch = useDebounce(search, 300);
   const [viewingImageUri, setViewingImageUri] = useState<string | null>(null);
 
   const { data: dashboardMetricsData } = useQuery({
     queryKey: ['admin-dashboard-metrics-flags'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/dashboard-metrics');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/dashboard-metrics', { signal });
       return res.data || null;
     },
+    staleTime: 60 * 1000,
   });
   const featureFlags = dashboardMetricsData?.featureFlags || { enableReservedSeats: true, enableLockers: true, enableReferrals: true };
 
   const { data: paymentMaster } = useQuery({
     queryKey: ['payment-master'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/payment-master');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/payment-master', { signal });
       return res.data || null;
     },
+    staleTime: 60 * 1000,
   });
 
-  // Reset page when search or filter changes
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, statusFilter]);
-
-  const { isLoading, refetch } = useQuery({
-    queryKey: ['admin-students', debouncedSearch, statusFilter, page],
-    queryFn: async () => {
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isFetchingNextPage,
+    isRefetching,
+    isError,
+    error,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey: ['admin-students', debouncedSearch.trim(), statusFilter],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam = 1, signal }) => {
       const statusParam = statusFilter !== 'ALL' ? `&status=${encodeURIComponent(statusFilter)}` : '';
       const res = await apiRequest(
-        `/admin/students?search=${encodeURIComponent(debouncedSearch)}${statusParam}&page=${page}&limit=20`
+        `/admin/students?search=${encodeURIComponent(debouncedSearch.trim())}${statusParam}&page=${pageParam}&limit=10`,
+        { signal }
       );
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch students');
-
-      const newStudents = res.data?.students || [];
-      const pagination = res.data?.pagination || {};
-      setHasMore(!!pagination.hasMore);
-
-      if (page === 1) {
-        setStudentList(newStudents);
-      } else {
-        setStudentList((prev) => {
-          const existingIds = new Set(prev.map((s) => s._id));
-          const filteredNew = newStudents.filter((s: any) => !existingIds.has(s._id));
-          return [...prev, ...filteredNew];
-        });
-      }
-      setIsFetchingMore(false);
-      setIsRefreshing(false);
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
-    placeholderData: (previousData) => previousData,
+    getNextPageParam: (lastPage: any) => {
+      const pagination = lastPage?.pagination;
+      if (pagination?.hasMore) {
+        return (pagination.page || 1) + 1;
+      }
+      return undefined;
+    },
+    staleTime: 20 * 1000,
   });
 
-  const handleLoadMore = () => {
-    if (hasMore && !isLoading && !isFetchingMore) {
-      setIsFetchingMore(true);
-      setPage((prev) => prev + 1);
+  const studentList = useMemo(() => {
+    const pages = data?.pages || [];
+    const seen = new Set<string>();
+    const flat: any[] = [];
+    for (const pg of pages) {
+      const items = pg?.students || [];
+      for (const s of items) {
+        if (s?._id && !seen.has(s._id)) {
+          seen.add(s._id);
+          flat.push(s);
+        }
+      }
     }
-  };
+    return flat;
+  }, [data]);
 
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    if (page === 1) {
-      await refetch();
-    } else {
-      setPage(1);
+  const handleLoadMore = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isLoading) {
+      fetchNextPage();
     }
-  };
+  }, [hasNextPage, isFetchingNextPage, isLoading, fetchNextPage]);
+
+  const handleRefresh = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
 
   const handleToggleStatus = (student: any) => {
     const isCurrentlyActive = student.membershipStatus === 'ACTIVE';
@@ -269,12 +440,14 @@ export default function AdminStudentsScreen() {
             : 'Student reactivated successfully.'
         );
         setSelectedStudent(null);
-        refetch();
+        await queryClient.invalidateQueries({ queryKey: ['admin-students'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-active-payment-count'] });
       } else {
-        Alert.alert('Error', res.error?.message || 'Failed to update student status');
+        Alert.alert('Unable to Update', getFriendlyErrorMessage(res.error, 'submit'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An unexpected error occurred.');
+      Alert.alert('Unable to Update', getFriendlyErrorMessage(err, 'submit'));
     } finally {
       setUpdatingStatus(false);
     }
@@ -298,10 +471,10 @@ export default function AdminStudentsScreen() {
               if (res.success) {
                 Alert.alert('Referral Success', res.data?.message || 'Student referred successfully.');
               } else {
-                Alert.alert('Error', res.error?.message || 'Referral failed.');
+                Alert.alert('Referral Failed', getFriendlyErrorMessage(res.error, 'submit'));
               }
             } catch (err: any) {
-              Alert.alert('Error', err.message);
+              Alert.alert('Referral Failed', getFriendlyErrorMessage(err, 'submit'));
             }
           },
         },
@@ -309,17 +482,7 @@ export default function AdminStudentsScreen() {
     );
   };
 
-  const isStudentExpired = (student: any): boolean => {
-    if (!student) return false;
-    if (student.membershipStatus === 'EXPIRED') return true;
-    const expiryDate = student.toDate || student.membershipExpiresAt || student.validTo;
-    if (!expiryDate) return false;
-    const exp = new Date(expiryDate);
-    if (isNaN(exp.getTime())) return false;
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    return exp.getTime() < todayStart.getTime();
-  };
+  const isStudentExpired = isStudentExpiredHelper;
 
   const fetchEditAmenities = useCallback(async (fDate: string, tDate: string, fTime: string, tTime: string) => {
     if (!fDate || !tDate || !fTime || !tTime) return;
@@ -339,7 +502,7 @@ export default function AdminStudentsScreen() {
     }
   }, []);
 
-  const handleOpenExtendModal = (student: any) => {
+  const handleOpenExtendModal = useCallback((student: any) => {
     setExtendTarget(student);
     const expiry = student.toDate || student.membershipExpiresAt;
     const baseToDateStr = expiry
@@ -348,7 +511,7 @@ export default function AdminStudentsScreen() {
     setCurrentSavedToDate(baseToDateStr);
     setExtendMonths('1');
     setExtendToDate(formatYMD(addMonths(baseToDateStr, 1)));
-  };
+  }, []);
 
   const handleExtendMonthsChange = (val: string) => {
     const clean = val.replace(/[^0-9]/g, '');
@@ -394,6 +557,10 @@ export default function AdminStudentsScreen() {
 
   const handleConfirmExtend = async () => {
     if (!extendTarget) return;
+    if (!extendToDate || (currentSavedToDate && extendToDate <= currentSavedToDate)) {
+      Alert.alert('Validation Error', 'Please select a valid New Expiry date after the current expiry date.');
+      return;
+    }
     const monthsNum = parseInt(extendMonths, 10);
     if (isNaN(monthsNum) || monthsNum < 1 || monthsNum > 50) {
       Alert.alert('Validation Error', 'Months must be between 1 and 50.');
@@ -422,8 +589,9 @@ export default function AdminStudentsScreen() {
         if (selectedStudent?._id === extendTarget._id) {
           setSelectedStudent(updatedStudent);
         }
-        await refetch();
+        await queryClient.invalidateQueries({ queryKey: ['admin-students'] });
         queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-active-payment-count'] });
       } else {
         Alert.alert('Error', res.error?.message || 'Failed to extend subscription.');
       }
@@ -471,56 +639,62 @@ export default function AdminStudentsScreen() {
     }
   };
 
-  const handleDirectCheckIn = async (studentProfileId: string) => {
+  const handleDirectCheckIn = useCallback(async (studentProfileId: string) => {
     setAttendanceLoadingId(studentProfileId);
     try {
       const res = await apiRequest('/attendance/direct-checkin', 'POST', { studentProfileId });
       if (res.success) {
         Alert.alert('Checked In ✅', res.message || 'Student checked in successfully.');
-        if (selectedStudent?._id === studentProfileId) {
-          setSelectedStudent((prev: any) => ({
-            ...prev,
-            isCheckedIn: true,
-            activeAttendanceSession: res.data?.session || { status: 'ACTIVE' },
-          }));
-        }
-        await refetch();
+        setSelectedStudent((prev: any) =>
+          prev?._id === studentProfileId
+            ? {
+              ...prev,
+              isCheckedIn: true,
+              activeAttendanceSession: res.data?.session || { status: 'ACTIVE' },
+            }
+            : prev
+        );
+        await queryClient.invalidateQueries({ queryKey: ['admin-students'] });
         queryClient.invalidateQueries({ queryKey: ['active-attendance-logs'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-dashboard-active-logs'] });
       } else {
-        Alert.alert('Check-In Failed', res.error?.message || 'Check-in failed.');
+        Alert.alert('Check-In Failed', getFriendlyErrorMessage(res.error, 'submit'));
       }
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Check-in failed.');
+      Alert.alert('Error', getFriendlyErrorMessage(e, 'submit'));
     } finally {
       setAttendanceLoadingId(null);
     }
-  };
+  }, [queryClient]);
 
-  const handleDirectCheckOut = async (studentProfileId: string) => {
+  const handleDirectCheckOut = useCallback(async (studentProfileId: string) => {
     setAttendanceLoadingId(studentProfileId);
     try {
       const res = await apiRequest('/attendance/direct-checkout', 'POST', { studentProfileId });
       if (res.success) {
         Alert.alert('Checked Out ✅', res.message || 'Student checked out successfully.');
-        if (selectedStudent?._id === studentProfileId) {
-          setSelectedStudent((prev: any) => ({
-            ...prev,
-            isCheckedIn: false,
-            activeAttendanceSession: null,
-            pendingAttendanceRequest: null,
-          }));
-        }
-        await refetch();
+        setSelectedStudent((prev: any) =>
+          prev?._id === studentProfileId
+            ? {
+              ...prev,
+              isCheckedIn: false,
+              activeAttendanceSession: null,
+              pendingAttendanceRequest: null,
+            }
+            : prev
+        );
+        await queryClient.invalidateQueries({ queryKey: ['admin-students'] });
         queryClient.invalidateQueries({ queryKey: ['active-attendance-logs'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-dashboard-active-logs'] });
       } else {
-        Alert.alert('Check-Out Failed', res.error?.message || 'Check-out failed.');
+        Alert.alert('Check-Out Failed', getFriendlyErrorMessage(res.error, 'submit'));
       }
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Check-out failed.');
+      Alert.alert('Error', getFriendlyErrorMessage(e, 'submit'));
     } finally {
       setAttendanceLoadingId(null);
     }
-  };
+  }, [queryClient]);
 
   const handleReleaseAmenity = (type: 'SEAT' | 'LOCKER', itemId: string, itemLabel: string, studentId: string) => {
     Alert.alert(
@@ -586,9 +760,83 @@ export default function AdminStudentsScreen() {
     const currentLockerObj = student.currentLockerId || student.assignedLockerId;
     setEditSelectedSeatId(currentSeatObj?._id || currentSeatObj || null);
     setEditSelectedLockerId(currentLockerObj?._id || currentLockerObj || null);
+    setEditSeatsExpanded(false);
+    setEditLockersExpanded(false);
+    setEditExpandedSeatFloors({});
+    setEditExpandedLockerFloors({});
 
     fetchEditAmenities(fDate, tDate, fTime, tTime);
   };
+
+  const editSeatsByFloor = useMemo(() => {
+    const map: Record<number, any[]> = {};
+    (availableSeatsForEdit || [])
+      .filter((s: any) => s && s.status === 'AVAILABLE' && s.isAvailableInSlot !== false)
+      .forEach((s: any) => {
+        const fl = s.floor || 1;
+        if (!map[fl]) map[fl] = [];
+        map[fl].push(s);
+      });
+    Object.keys(map).forEach((flKey) => {
+      const fl = Number(flKey);
+      map[fl] = sortItemsNaturally(map[fl], 'seatNumber');
+    });
+    return map;
+  }, [availableSeatsForEdit]);
+
+  const editSeatFloorNumbers = useMemo(() => {
+    return Object.keys(editSeatsByFloor).map(Number).sort((a, b) => a - b);
+  }, [editSeatsByFloor]);
+
+  const editAvailableSeatsCount = useMemo(() => {
+    return Object.values(editSeatsByFloor).reduce((acc, arr) => acc + arr.length, 0);
+  }, [editSeatsByFloor]);
+
+  const editSelectedSeatObj = useMemo(() => {
+    if (!editSelectedSeatId) return null;
+    const inList = (availableSeatsForEdit || []).find((s: any) => s?._id === editSelectedSeatId);
+    if (inList) return inList;
+    const origSeat = editingStudent?.currentSeatId || editingStudent?.assignedSeatId;
+    if (origSeat && typeof origSeat === 'object' && origSeat._id === editSelectedSeatId) {
+      return origSeat;
+    }
+    return null;
+  }, [editSelectedSeatId, availableSeatsForEdit, editingStudent]);
+
+  const editLockersByFloor = useMemo(() => {
+    const map: Record<number, any[]> = {};
+    (availableLockersForEdit || [])
+      .filter((l: any) => l && l.status === 'AVAILABLE' && l.isAvailableInSlot !== false)
+      .forEach((l: any) => {
+        const fl = l.floor || 1;
+        if (!map[fl]) map[fl] = [];
+        map[fl].push(l);
+      });
+    Object.keys(map).forEach((flKey) => {
+      const fl = Number(flKey);
+      map[fl] = sortItemsNaturally(map[fl], 'lockerNumber');
+    });
+    return map;
+  }, [availableLockersForEdit]);
+
+  const editLockerFloorNumbers = useMemo(() => {
+    return Object.keys(editLockersByFloor).map(Number).sort((a, b) => a - b);
+  }, [editLockersByFloor]);
+
+  const editAvailableLockersCount = useMemo(() => {
+    return Object.values(editLockersByFloor).reduce((acc, arr) => acc + arr.length, 0);
+  }, [editLockersByFloor]);
+
+  const editSelectedLockerObj = useMemo(() => {
+    if (!editSelectedLockerId) return null;
+    const inList = (availableLockersForEdit || []).find((l: any) => l?._id === editSelectedLockerId);
+    if (inList) return inList;
+    const origLocker = editingStudent?.currentLockerId || editingStudent?.assignedLockerId;
+    if (origLocker && typeof origLocker === 'object' && origLocker._id === editSelectedLockerId) {
+      return origLocker;
+    }
+    return null;
+  }, [editSelectedLockerId, availableLockersForEdit, editingStudent]);
 
   const editExtensionDuration = useMemo(() => {
     if (!currentSavedToDate || !editToDate) {
@@ -693,33 +941,53 @@ export default function AdminStudentsScreen() {
       }
 
       // 2. Save core student profile details
-      const formData = new FormData();
-      formData.append('fullName', editFullName.trim());
-      formData.append('phone', editPhone.trim());
-      if (editAadharNumber.trim()) {
-        formData.append('aadharNumber', editAadharNumber.trim());
-      }
-      formData.append('fromTime', editFromTime);
-      formData.append('toTime', editToTime);
-      if (editFromDate) formData.append('fromDate', editFromDate);
-      if (editToDate) formData.append('toDate', editToDate);
-
-      if (editPassword.trim()) {
-        formData.append('newPassword', editPassword.trim());
-      }
-
+      let res: any;
       if (editProfileImage) {
+        const formData = new FormData();
+        formData.append('fullName', editFullName.trim());
+        formData.append('phone', editPhone.trim());
+        if (editAadharNumber.trim()) {
+          formData.append('aadharNumber', editAadharNumber.trim());
+        }
+        formData.append('fromTime', editFromTime);
+        formData.append('toTime', editToTime);
+        if (editFromDate) formData.append('fromDate', editFromDate);
+        if (editToDate) formData.append('toDate', editToDate);
+        if (editPassword.trim()) {
+          formData.append('newPassword', editPassword.trim());
+        }
+
+        const rawExt = (editProfileImage.uri.split('.').pop() || 'jpg').toLowerCase();
+        const normalizedExt = rawExt === 'png' || rawExt === 'webp' ? rawExt : 'jpeg';
+        const mimeType =
+          editProfileImage.type && editProfileImage.type.startsWith('image/')
+            ? editProfileImage.type
+            : `image/${normalizedExt}`;
+
         formData.append('profilePicture', {
           uri: editProfileImage.uri,
-          name: editProfileImage.fileName || 'profile.jpg',
-          type: editProfileImage.type || 'image/jpeg',
+          name: editProfileImage.fileName || `profile.${rawExt}`,
+          type: mimeType,
         } as any);
-      }
 
-      const res = await apiRequest(`/admin/students/${editingStudent._id}`, {
-        method: 'PUT',
-        body: formData,
-      });
+        res = await apiRequest(`/admin/students/${editingStudent._id}`, {
+          method: 'PUT',
+          body: formData,
+        });
+      } else {
+        const jsonPayload: Record<string, any> = {
+          fullName: editFullName.trim(),
+          phone: editPhone.trim(),
+          fromTime: editFromTime,
+          toTime: editToTime,
+        };
+        if (editAadharNumber.trim()) jsonPayload.aadharNumber = editAadharNumber.trim();
+        if (editFromDate) jsonPayload.fromDate = editFromDate;
+        if (editToDate) jsonPayload.toDate = editToDate;
+        if (editPassword.trim()) jsonPayload.newPassword = editPassword.trim();
+
+        res = await apiRequest(`/admin/students/${editingStudent._id}`, 'PUT', jsonPayload);
+      }
 
       if (!res.success || !res.data) {
         throw new Error(res.error?.message || 'Failed to update student profile.');
@@ -804,10 +1072,11 @@ export default function AdminStudentsScreen() {
 
       setEditingStudent(null);
       setSelectedStudent(null);
-      await refetch();
+      await queryClient.invalidateQueries({ queryKey: ['admin-students'] });
       queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-active-payment-count'] });
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An unexpected error occurred while updating profile.');
+      Alert.alert('Unable to Save', getFriendlyErrorMessage(err, 'submit'));
     } finally {
       setSubmittingEdit(false);
     }
@@ -826,110 +1095,35 @@ export default function AdminStudentsScreen() {
     }
   };
 
-  const renderStudentItem = ({ item }: { item: any }) => {
-    const expired = isStudentExpired(item);
-    const isActive = item.membershipStatus === 'ACTIVE' && !expired;
-    const isInactive = item.membershipStatus === 'INACTIVE';
-    const isCheckedIn = item.isCheckedIn || !!item.activeAttendanceSession;
-    const isAttPending = !!item.pendingAttendanceRequest;
-    const imgUrl = getFullImageUrl(item.profilePictureUrl || item.profilePicture);
+  const handleOpenPasswordModal = useCallback((student: any) => {
+    setPasswordTarget(student);
+    setQuickNewPassword('');
+  }, []);
 
-    return (
-      <TouchableOpacity style={styles.studentCard} onPress={() => setSelectedStudent(item)} activeOpacity={0.7}>
-        <View style={styles.studentHeader}>
-          <View style={styles.studentHeaderLeft}>
-            {imgUrl ? (
-              <Image source={{ uri: imgUrl }} style={styles.cardAvatar} />
-            ) : (
-              <View style={styles.cardAvatarFallback}>
-                <Text style={styles.cardAvatarText}>
-                  {(item.userId?.fullName || 'S').slice(0, 2).toUpperCase()}
-                </Text>
-              </View>
-            )}
-            <View>
-              <Text style={styles.studentName}>{item.userId?.fullName || 'Student'}</Text>
-              <Text style={styles.cardSubText}>ID: {item.studentIdCardNo || 'N/A'}</Text>
-            </View>
-          </View>
-
-          <View style={[styles.badge, isActive ? styles.bgActive : isInactive ? styles.bgInactive : styles.bgExpired]}>
-            <Text style={[styles.badgeText, isActive ? styles.textActive : isInactive ? styles.textInactive : styles.textExpired]}>
-              {expired ? 'EXPIRED' : item.membershipStatus}
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.detailText}>📞 Phone: {item.userId?.phone || 'N/A'}</Text>
-        <Text style={styles.detailText}>🪪 Aadhaar: {item.aadharNumber || 'N/A'}</Text>
-        <Text style={styles.detailText}>
-          🗓️ Plan: {item.monthsCount || 1} Month(s) ({formatDate(item.fromDate)} to {formatDate(item.toDate || item.membershipExpiresAt)})
-        </Text>
-        <Text style={[styles.detailText, { marginTop: 4, fontWeight: '700', color: isCheckedIn ? '#15803D' : isAttPending ? '#B45309' : '#64748B' }]}>
-          {isCheckedIn ? '🟢 Checked In' : isAttPending ? '⏳ Attendance Pending' : '⚪ Checked Out'}
-        </Text>
-
-        {(featureFlags.enableReservedSeats !== false || featureFlags.enableLockers !== false) && (
-          <View style={styles.miniMetaRow}>
-            {featureFlags.enableReservedSeats !== false && (
-              <Text style={styles.miniMetaText}>
-                🪑 Seat: {item.currentSeatId ? `Floor ${item.currentSeatId.floor || 1} (S-${item.currentSeatId.seatNumber})` : 'None'}
-              </Text>
-            )}
-            {featureFlags.enableLockers !== false && (
-              <Text style={styles.miniMetaText}>
-                🔒 Locker: {item.currentLockerId ? `Floor ${item.currentLockerId.floor || 1} (L-${item.currentLockerId.lockerNumber})` : 'None'}
-              </Text>
-            )}
-          </View>
-        )}
-
-        {/* Quick Inline Actions */}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
-          {item.membershipStatus === 'ACTIVE' && !expired && (
-            isCheckedIn ? (
-              <TouchableOpacity
-                style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FCA5A5', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
-                disabled={attendanceLoadingId === item._id}
-                onPress={() => handleDirectCheckOut(item._id)}
-              >
-                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#DC2626' }}>
-                  {attendanceLoadingId === item._id ? '...' : '🚪 Check Out'}
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={{ backgroundColor: '#DCFCE7', borderWidth: 1, borderColor: '#86EFAC', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
-                disabled={attendanceLoadingId === item._id}
-                onPress={() => handleDirectCheckIn(item._id)}
-              >
-                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#15803D' }}>
-                  {attendanceLoadingId === item._id ? '...' : '🟢 Check In'}
-                </Text>
-              </TouchableOpacity>
-            )
-          )}
-          <TouchableOpacity
-            style={{ backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
-            onPress={() => handleOpenExtendModal(item)}
-          >
-            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#1D4ED8' }}>⏳ Extend</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={{ backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7 }}
-            onPress={() => {
-              setPasswordTarget(item);
-              setQuickNewPassword('');
-            }}
-          >
-            <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#334155' }}>🔑 Password</Text>
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.tapToViewHint}>Tap card for complete profile details ➔</Text>
-      </TouchableOpacity>
-    );
-  };
+  const renderStudentItem = useCallback(
+    ({ item }: { item: any }) => (
+      <StudentCardItem
+        item={item}
+        enableReservedSeats={featureFlags.enableReservedSeats !== false}
+        enableLockers={featureFlags.enableLockers !== false}
+        attendanceLoadingId={attendanceLoadingId}
+        onSelect={setSelectedStudent}
+        onCheckIn={handleDirectCheckIn}
+        onCheckOut={handleDirectCheckOut}
+        onExtend={handleOpenExtendModal}
+        onResetPassword={handleOpenPasswordModal}
+      />
+    ),
+    [
+      featureFlags.enableReservedSeats,
+      featureFlags.enableLockers,
+      attendanceLoadingId,
+      handleDirectCheckIn,
+      handleDirectCheckOut,
+      handleOpenExtendModal,
+      handleOpenPasswordModal,
+    ]
+  );
 
   const tempPwdInfo = selectedStudent ? getTempPasswordInfo(selectedStudent._id) : null;
   const currentDetailsImgUrl = selectedStudent
@@ -950,14 +1144,16 @@ export default function AdminStudentsScreen() {
         />
 
         {/* Status Filter Chips */}
-        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 12 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
           {(['ALL', 'ACTIVE', 'EXPIRED', 'INACTIVE'] as const).map((st) => (
             <TouchableOpacity
               key={st}
               onPress={() => setStatusFilter(st)}
               style={{
-                flex: 1,
+                flexGrow: 1,
+                minWidth: 70,
                 paddingVertical: 7,
+                paddingHorizontal: 6,
                 borderRadius: 8,
                 backgroundColor: statusFilter === st ? '#2563EB' : '#E2E8F0',
                 alignItems: 'center',
@@ -970,8 +1166,38 @@ export default function AdminStudentsScreen() {
           ))}
         </View>
 
-        {isLoading && page === 1 && studentList.length === 0 ? (
-          <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 40 }} />
+        {isError ? (
+          <ErrorStateCard
+            title="Unable to Load Students"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
+        ) : isLoading ? (
+          <View style={{ marginTop: 12, gap: 12 }}>
+            {[1, 2, 3].map((idx) => (
+              <View
+                key={`skel-${idx}`}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 12,
+                  padding: 16,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  gap: 8,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#E2E8F0' }} />
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <View style={{ height: 14, width: '55%', borderRadius: 6, backgroundColor: '#E2E8F0' }} />
+                    <View style={{ height: 10, width: '35%', borderRadius: 5, backgroundColor: '#F1F5F9' }} />
+                  </View>
+                </View>
+                <View style={{ height: 11, width: '70%', borderRadius: 5, backgroundColor: '#F1F5F9' }} />
+                <View style={{ height: 11, width: '85%', borderRadius: 5, backgroundColor: '#F1F5F9' }} />
+              </View>
+            ))}
+          </View>
         ) : (
           <FlatList
             data={studentList}
@@ -979,16 +1205,26 @@ export default function AdminStudentsScreen() {
             renderItem={renderStudentItem}
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
-            initialNumToRender={10}
-            maxToRenderPerBatch={10}
+            initialNumToRender={8}
+            maxToRenderPerBatch={8}
             windowSize={5}
             removeClippedSubviews={Platform.OS !== 'web'}
             onEndReached={handleLoadMore}
-            onEndReachedThreshold={0.5}
-            refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor="#2563EB" />}
-            ListEmptyComponent={<Text style={styles.emptyText}>No students found matching search criteria.</Text>}
+            onEndReachedThreshold={0.4}
+            refreshControl={
+              <RefreshControl
+                refreshing={isRefetching && !isFetchingNextPage}
+                onRefresh={() => { handleRefresh(); }}
+                tintColor="#2563EB"
+              />
+            }
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>
+                {isFetching ? 'Loading students...' : 'No students found matching search criteria.'}
+              </Text>
+            }
             ListFooterComponent={
-              isFetchingMore ? (
+              isFetchingNextPage ? (
                 <View style={{ paddingVertical: 16, alignItems: 'center' }}>
                   <ActivityIndicator size="small" color="#2563EB" />
                   <Text style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}>Loading more students...</Text>
@@ -1000,7 +1236,18 @@ export default function AdminStudentsScreen() {
       </View>
 
       {/* --- STUDENT DETAIL MODAL --- */}
-      <Modal visible={!!selectedStudent} animationType="slide" transparent={true} onRequestClose={() => setSelectedStudent(null)}>
+      <Modal
+        visible={!!selectedStudent}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => {
+          if (viewingImageUri) {
+            setViewingImageUri(null);
+          } else {
+            setSelectedStudent(null);
+          }
+        }}
+      >
         {selectedStudent && (
           <View style={styles.modalOverlay}>
             <View style={styles.modalContainer}>
@@ -1015,7 +1262,16 @@ export default function AdminStudentsScreen() {
                 {/* Profile Photo & Name Header */}
                 <View style={styles.profileHeroCard}>
                   {currentDetailsImgUrl ? (
-                    <Image source={{ uri: currentDetailsImgUrl }} style={styles.heroAvatar} />
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() => setViewingImageUri(currentDetailsImgUrl)}
+                      accessibilityRole="button"
+                      accessibilityLabel="View full-size profile image"
+                      style={{ alignItems: 'center' }}
+                    >
+                      <Image source={{ uri: currentDetailsImgUrl }} style={styles.heroAvatar} />
+                      <Text style={styles.tapPhotoHint}>Tap photo to view full size</Text>
+                    </TouchableOpacity>
                   ) : (
                     <View style={styles.heroAvatarFallback}>
                       <Text style={styles.heroAvatarText}>
@@ -1024,7 +1280,9 @@ export default function AdminStudentsScreen() {
                     </View>
                   )}
 
-                  <Text style={styles.profileName}>{selectedStudent.userId?.fullName || 'Student Name'}</Text>
+                  <Text style={styles.profileName} numberOfLines={3} ellipsizeMode="tail">
+                    {formatStudentDisplayName(selectedStudent.userId?.fullName, 'Student Name')}
+                  </Text>
                   <View
                     style={[
                       styles.badge,
@@ -1086,18 +1344,6 @@ export default function AdminStudentsScreen() {
                 <View style={styles.detailBox}>
                   <Text style={styles.fieldLabel}>Aadhaar Card Number</Text>
                   <Text style={styles.fieldValue}>{selectedStudent.aadharNumber || 'N/A'}</Text>
-                </View>
-
-                <View style={styles.detailBox}>
-                  <Text style={styles.fieldLabel}>Payment Rejection Strikes</Text>
-                  <Text style={[styles.fieldValue, selectedStudent.rejectionCount >= 2 ? styles.textDanger : null]}>
-                    {selectedStudent.rejectionCount || 0} / 3 Strikes{' '}
-                    {selectedStudent.rejectionCount >= 3
-                      ? '(ACCOUNT INACTIVE)'
-                      : selectedStudent.rejectionCount === 2
-                        ? '(⚠️ 1 Strike Remaining)'
-                        : ''}
-                  </Text>
                 </View>
 
                 <View style={styles.detailBox}>
@@ -1304,8 +1550,8 @@ export default function AdminStudentsScreen() {
                         {attendanceLoadingId === selectedStudent._id
                           ? 'Processing...'
                           : selectedStudent.isCheckedIn
-                          ? '🚪 Direct Check-Out Student'
-                          : '🟢 Direct Check-In Student'}
+                            ? '🚪 Direct Check-Out Student'
+                            : '🟢 Direct Check-In Student'}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -1351,19 +1597,60 @@ export default function AdminStudentsScreen() {
                 </View>
               </ScrollView>
             </View>
+            {viewingImageUri ? (
+              <View style={styles.fullImageBackdrop} pointerEvents="auto">
+                <SafeAreaView style={styles.fullImageSafeArea} edges={['top', 'bottom', 'left', 'right']}>
+                  <View style={styles.fullImageTopBar}>
+                    <TouchableOpacity
+                      style={styles.fullImageCloseBtn}
+                      onPress={() => setViewingImageUri(null)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Close full-screen image preview"
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    >
+                      <Text style={styles.fullImageCloseText}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.fullImageContent}>
+                    <Image
+                      source={{ uri: viewingImageUri }}
+                      style={styles.fullImageDisplay}
+                      resizeMode="contain"
+                    />
+                  </View>
+                </SafeAreaView>
+              </View>
+            ) : null}
           </View>
         )}
       </Modal>
 
       {/* --- EDIT STUDENT PROFILE MODAL --- */}
-      <Modal visible={!!editingStudent} animationType="slide" transparent={true} onRequestClose={() => setEditingStudent(null)}>
+      <Modal
+        visible={!!editingStudent}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => {
+          if (editDatePickerTarget) {
+            setEditDatePickerTarget(null);
+          } else {
+            setEditingStudent(null);
+          }
+        }}
+      >
         {editingStudent && (
           <View style={styles.modalOverlay}>
             <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, justifyContent: 'center' }}>
               <View style={styles.modalContainer}>
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>Edit Student Details</Text>
-                  <TouchableOpacity onPress={() => setEditingStudent(null)} style={styles.closeBtn}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setEditDatePickerTarget(null);
+                      setEditingStudent(null);
+                    }}
+                    style={styles.closeBtn}
+                  >
                     <Text style={styles.closeBtnText}>✕</Text>
                   </TouchableOpacity>
                 </View>
@@ -1438,36 +1725,28 @@ export default function AdminStudentsScreen() {
                   </View>
 
                   {/* Membership From / To Dates */}
-                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.inputLabel}>From Date (YYYY-MM-DD)</Text>
-                      <TextInput
-                        style={styles.modalInput}
-                        value={editFromDate}
-                        onChangeText={(val: string) => {
-                          setEditFromDate(val);
-                          if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-                            fetchEditAmenities(val, editToDate, editFromTime, editToTime);
-                          }
-                        }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor="#94A3B8"
-                      />
+                      <Text style={styles.inputLabel}>From Date</Text>
+                      <TouchableOpacity
+                        style={styles.datePickerFieldBtn}
+                        onPress={() => setEditDatePickerTarget('FROM')}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.datePickerFieldValue}>{formatDisplayDate(editFromDate)}</Text>
+                        <Text style={styles.datePickerFieldSub}>{editFromDate || 'Select date'}</Text>
+                      </TouchableOpacity>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.inputLabel}>To Date (YYYY-MM-DD)</Text>
-                      <TextInput
-                        style={styles.modalInput}
-                        value={editToDate}
-                        onChangeText={(val: string) => {
-                          setEditToDate(val);
-                          if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
-                            fetchEditAmenities(editFromDate, val, editFromTime, editToTime);
-                          }
-                        }}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor="#94A3B8"
-                      />
+                      <Text style={styles.inputLabel}>To Date</Text>
+                      <TouchableOpacity
+                        style={styles.datePickerFieldBtn}
+                        onPress={() => setEditDatePickerTarget('TO')}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.datePickerFieldValue}>{formatDisplayDate(editToDate)}</Text>
+                        <Text style={styles.datePickerFieldSub}>{editToDate || 'Select date'}</Text>
+                      </TouchableOpacity>
                     </View>
                   </View>
 
@@ -1526,124 +1805,187 @@ export default function AdminStudentsScreen() {
                     </View>
                   )}
 
-                  {/* Assign / Change Seat */}
+                  {/* Assign / Change Seat (Matches Enroll Student UI) */}
                   {featureFlags.enableReservedSeats !== false && (
-                    <View style={{ marginBottom: 12 }}>
-                      <Text style={styles.inputLabel}>Assigned Seat {loadingEditAmenities ? '(Refreshing...)' : ''}</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4 }}>
+                    <View style={styles.amenitySectionWrap}>
+                      <TouchableOpacity
+                        style={styles.collapsibleSectionHeader}
+                        onPress={() => setEditSeatsExpanded((prev) => !prev)}
+                        activeOpacity={0.75}
+                      >
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.amenitySectionTitle}>
+                            Assigned Seat ({editAvailableSeatsCount} Available)
+                          </Text>
+                          <Text style={styles.collapsibleSubText}>
+                            {editSelectedSeatObj
+                              ? `Assigned: Seat ${editSelectedSeatObj.seatNumber} (Floor ${editSelectedSeatObj.floor || 1})`
+                              : editSelectedSeatId
+                                ? 'Seat selected'
+                                : 'No seat assigned — Tap to expand & pick a seat'}
+                          </Text>
+                        </View>
+                        <Text style={styles.floorExpandIcon}>
+                          {editSeatsExpanded ? '▲ Hide' : '▼ Show Seats'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {editSelectedSeatId ? (
                         <TouchableOpacity
                           onPress={() => setEditSelectedSeatId(null)}
-                          style={{
-                            paddingHorizontal: 12,
-                            paddingVertical: 8,
-                            borderRadius: 8,
-                            borderWidth: 1,
-                            borderColor: !editSelectedSeatId ? '#2563EB' : '#CBD5E1',
-                            backgroundColor: !editSelectedSeatId ? '#EFF6FF' : '#F8FAFC',
-                            marginRight: 8,
-                          }}
+                          style={styles.removeAmenityBtn}
+                          activeOpacity={0.75}
                         >
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: !editSelectedSeatId ? '#1D4ED8' : '#475569' }}>
-                            None
-                          </Text>
+                          <Text style={styles.clearSelectionText}>✕ Remove Seat</Text>
                         </TouchableOpacity>
-                        {availableSeatsForEdit
-                          .filter((s: any) => s.status === 'AVAILABLE' || s.isAvailableInSlot !== false || s._id === (editingStudent.currentSeatId?._id || editingStudent.currentSeatId))
-                          .map((s: any) => {
-                            const isSel = editSelectedSeatId === s._id;
+                      ) : null}
+
+                      {editSeatsExpanded && (
+                        loadingEditAmenities ? (
+                          <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
+                        ) : editSeatFloorNumbers.length === 0 ? (
+                          <Text style={styles.noItemsText}>No available seats in this time slot.</Text>
+                        ) : (
+                          editSeatFloorNumbers.map((fl) => {
+                            const floorSeats = editSeatsByFloor[fl] || [];
+                            const isFloorExpanded =
+                              editSeatFloorNumbers.length === 1
+                                ? editExpandedSeatFloors[fl] !== false
+                                : !!editExpandedSeatFloors[fl];
+
                             return (
-                              <TouchableOpacity
-                                key={s._id}
-                                onPress={() => setEditSelectedSeatId(s._id)}
-                                style={{
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 8,
-                                  borderRadius: 8,
-                                  borderWidth: 1,
-                                  borderColor: isSel ? '#2563EB' : '#CBD5E1',
-                                  backgroundColor: isSel ? '#EFF6FF' : '#F8FAFC',
-                                  marginRight: 8,
-                                }}
-                              >
-                                <Text style={{ fontSize: 12, fontWeight: '700', color: isSel ? '#1D4ED8' : '#0F172A' }}>
-                                  🪑 {s.seatNumber} (Fl {s.floor || 1})
-                                </Text>
-                              </TouchableOpacity>
+                              <View key={`edit-seat-floor-${fl}`} style={styles.floorGroupCard}>
+                                <TouchableOpacity
+                                  style={styles.floorHeaderRow}
+                                  onPress={() =>
+                                    setEditExpandedSeatFloors((prev) => ({ ...prev, [fl]: !isFloorExpanded }))
+                                  }
+                                >
+                                  <Text style={styles.floorHeaderTitle}>Floor {fl} ({floorSeats.length} Available)</Text>
+                                  <Text style={styles.floorExpandIcon}>{isFloorExpanded ? '▲ Collapse' : '▼ View Seats'}</Text>
+                                </TouchableOpacity>
+
+                                {isFloorExpanded && (
+                                  <View style={styles.compactItemsGrid}>
+                                    {floorSeats.map((s: any) => {
+                                      const isSelected = editSelectedSeatId === s._id;
+                                      return (
+                                        <TouchableOpacity
+                                          key={s._id}
+                                          style={[styles.compactPill, isSelected && styles.compactPillSelected]}
+                                          onPress={() => setEditSelectedSeatId(isSelected ? null : s._id)}
+                                        >
+                                          <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
+                                            {s.seatNumber}
+                                          </Text>
+                                        </TouchableOpacity>
+                                      );
+                                    })}
+                                  </View>
+                                )}
+                              </View>
                             );
-                          })}
-                      </ScrollView>
+                          })
+                        )
+                      )}
                     </View>
                   )}
 
-                  {/* Assign / Change Locker */}
+                  {/* Assign / Change Locker (Matches Enroll Student UI) */}
                   {featureFlags.enableLockers !== false && (
-                    <View style={{ marginBottom: 12 }}>
-                      <Text style={styles.inputLabel}>Assigned Locker</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4 }}>
+                    <View style={styles.amenitySectionWrap}>
+                      <TouchableOpacity
+                        style={styles.collapsibleSectionHeader}
+                        onPress={() => setEditLockersExpanded((prev) => !prev)}
+                        activeOpacity={0.75}
+                      >
+                        <View style={{ flex: 1, paddingRight: 8 }}>
+                          <Text style={styles.amenitySectionTitle}>
+                            Assigned Locker ({editAvailableLockersCount} Available)
+                          </Text>
+                          <Text style={styles.collapsibleSubText}>
+                            {editSelectedLockerObj
+                              ? `Assigned: Locker ${editSelectedLockerObj.lockerNumber} (Floor ${editSelectedLockerObj.floor || 1})`
+                              : editSelectedLockerId
+                                ? 'Locker selected'
+                                : 'No locker assigned — Tap to expand & pick a locker'}
+                          </Text>
+                        </View>
+                        <Text style={styles.floorExpandIcon}>
+                          {editLockersExpanded ? '▲ Hide' : '▼ Show Lockers'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {editSelectedLockerId ? (
                         <TouchableOpacity
                           onPress={() => setEditSelectedLockerId(null)}
-                          style={{
-                            paddingHorizontal: 12,
-                            paddingVertical: 8,
-                            borderRadius: 8,
-                            borderWidth: 1,
-                            borderColor: !editSelectedLockerId ? '#2563EB' : '#CBD5E1',
-                            backgroundColor: !editSelectedLockerId ? '#EFF6FF' : '#F8FAFC',
-                            marginRight: 8,
-                          }}
+                          style={styles.removeAmenityBtn}
+                          activeOpacity={0.75}
                         >
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: !editSelectedLockerId ? '#1D4ED8' : '#475569' }}>
-                            None
-                          </Text>
+                          <Text style={styles.clearSelectionText}>✕ Remove Locker</Text>
                         </TouchableOpacity>
-                        {availableLockersForEdit
-                          .filter((l: any) => l.status === 'AVAILABLE' || l.isAvailableInSlot !== false || l._id === (editingStudent.currentLockerId?._id || editingStudent.currentLockerId))
-                          .map((l: any) => {
-                            const isSel = editSelectedLockerId === l._id;
+                      ) : null}
+
+                      {editLockersExpanded && (
+                        loadingEditAmenities ? (
+                          <ActivityIndicator size="small" color="#2563EB" style={{ marginVertical: 8 }} />
+                        ) : editLockerFloorNumbers.length === 0 ? (
+                          <Text style={styles.noItemsText}>No available lockers in this time slot.</Text>
+                        ) : (
+                          editLockerFloorNumbers.map((fl) => {
+                            const floorLockers = editLockersByFloor[fl] || [];
+                            const isFloorExpanded =
+                              editLockerFloorNumbers.length === 1
+                                ? editExpandedLockerFloors[fl] !== false
+                                : !!editExpandedLockerFloors[fl];
+
                             return (
-                              <TouchableOpacity
-                                key={l._id}
-                                onPress={() => setEditSelectedLockerId(l._id)}
-                                style={{
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 8,
-                                  borderRadius: 8,
-                                  borderWidth: 1,
-                                  borderColor: isSel ? '#2563EB' : '#CBD5E1',
-                                  backgroundColor: isSel ? '#EFF6FF' : '#F8FAFC',
-                                  marginRight: 8,
-                                }}
-                              >
-                                <Text style={{ fontSize: 12, fontWeight: '700', color: isSel ? '#1D4ED8' : '#0F172A' }}>
-                                  🔒 {l.lockerNumber} (Fl {l.floor || 1})
-                                </Text>
-                              </TouchableOpacity>
+                              <View key={`edit-locker-floor-${fl}`} style={styles.floorGroupCard}>
+                                <TouchableOpacity
+                                  style={styles.floorHeaderRow}
+                                  onPress={() =>
+                                    setEditExpandedLockerFloors((prev) => ({ ...prev, [fl]: !isFloorExpanded }))
+                                  }
+                                >
+                                  <Text style={styles.floorHeaderTitle}>Floor {fl} ({floorLockers.length} Available)</Text>
+                                  <Text style={styles.floorExpandIcon}>{isFloorExpanded ? '▲ Collapse' : '▼ View Lockers'}</Text>
+                                </TouchableOpacity>
+
+                                {isFloorExpanded && (
+                                  <View style={styles.compactItemsGrid}>
+                                    {floorLockers.map((l: any) => {
+                                      const isSelected = editSelectedLockerId === l._id;
+                                      return (
+                                        <TouchableOpacity
+                                          key={l._id}
+                                          style={[styles.compactPill, isSelected && styles.compactPillSelected]}
+                                          onPress={() => setEditSelectedLockerId(isSelected ? null : l._id)}
+                                        >
+                                          <Text style={[styles.compactPillText, isSelected && styles.compactPillTextSelected]}>
+                                            {l.lockerNumber}
+                                          </Text>
+                                        </TouchableOpacity>
+                                      );
+                                    })}
+                                  </View>
+                                )}
+                              </View>
                             );
-                          })}
-                      </ScrollView>
+                          })
+                        )
+                      )}
                     </View>
                   )}
-
-                  {/* CHANGE PASSWORD SECTION */}
-                  <View style={styles.passwordSectionBox}>
-                    <Text style={styles.passwordSectionTitle}>🔒 Change Password</Text>
-                    <Text style={styles.passwordSubText}>
-                      Enter a new password to reset the student&apos;s credentials. Existing password is protected by hash and will never be displayed.
-                    </Text>
-
-                    <TextInput
-                      style={styles.modalInput}
-                      value={editPassword}
-                      onChangeText={setEditPassword}
-                      placeholder="Leave blank to keep existing password"
-                      placeholderTextColor="#94A3B8"
-                      secureTextEntry={false}
-                    />
-                  </View>
 
                   {/* Edit Actions */}
                   <View style={styles.editActionsRow}>
-                    <TouchableOpacity style={styles.cancelEditBtn} onPress={() => setEditingStudent(null)}>
+                    <TouchableOpacity
+                      style={styles.cancelEditBtn}
+                      onPress={() => {
+                        setEditDatePickerTarget(null);
+                        setEditingStudent(null);
+                      }}
+                    >
                       <Text style={styles.cancelEditText}>Cancel</Text>
                     </TouchableOpacity>
 
@@ -1658,6 +2000,32 @@ export default function AdminStudentsScreen() {
                 </ScrollView>
               </View>
             </KeyboardAvoidingView>
+            <DatePickerModal
+              inline
+              visible={editDatePickerTarget !== null}
+              title={editDatePickerTarget === 'FROM' ? 'Select Membership From Date' : 'Select Membership To Date'}
+              value={editDatePickerTarget === 'FROM' ? editFromDate : editToDate}
+              minDate={
+                editDatePickerTarget === 'TO' && editFromDate
+                  ? formatYMD(addMonths(editFromDate, 1))
+                  : undefined
+              }
+              onSelect={(picked) => {
+                if (editDatePickerTarget === 'FROM') {
+                  setEditFromDate(picked);
+                  const minTo = formatYMD(addMonths(picked, 1));
+                  const nextTo = !editToDate || editToDate < minTo ? minTo : editToDate;
+                  if (nextTo !== editToDate) {
+                    setEditToDate(nextTo);
+                  }
+                  fetchEditAmenities(picked, nextTo, editFromTime, editToTime);
+                } else {
+                  setEditToDate(picked);
+                  fetchEditAmenities(editFromDate, picked, editFromTime, editToTime);
+                }
+              }}
+              onClose={() => setEditDatePickerTarget(null)}
+            />
           </View>
         )}
       </Modal>
@@ -1730,37 +2098,65 @@ export default function AdminStudentsScreen() {
           </View>
         </View>
       </Modal>
-      {/* VIEW-ONLY FULL IMAGE PREVIEW MODAL */}
-      <Modal animationType="fade" transparent visible={!!viewingImageUri} onRequestClose={() => setViewingImageUri(null)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.92)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ width: '100%', maxHeight: '85%', backgroundColor: '#0F172A', borderRadius: 16, overflow: 'hidden', padding: 16, borderWidth: 1, borderColor: '#334155' }}>
-            {viewingImageUri ? (
-              <Image source={{ uri: viewingImageUri }} style={{ width: '100%', height: 380, backgroundColor: '#020617', borderRadius: 8 }} resizeMode="contain" />
-            ) : null}
-            <TouchableOpacity
-              style={{ backgroundColor: '#EF4444', paddingVertical: 12, borderRadius: 10, marginTop: 16, alignItems: 'center' }}
-              onPress={() => setViewingImageUri(null)}
-            >
-              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>Close</Text>
-            </TouchableOpacity>
-          </View>
+      {/* VIEW-ONLY FULL IMAGE PREVIEW MODAL (WHEN TRIGGERED OUTSIDE PROFILE DETAILS) */}
+      <Modal
+        animationType="fade"
+        transparent
+        statusBarTranslucent
+        visible={!selectedStudent && !!viewingImageUri}
+        onRequestClose={() => setViewingImageUri(null)}
+      >
+        <View style={styles.fullImageBackdrop}>
+          <SafeAreaView style={styles.fullImageSafeArea} edges={['top', 'bottom', 'left', 'right']}>
+            <View style={styles.fullImageTopBar}>
+              <TouchableOpacity
+                style={styles.fullImageCloseBtn}
+                onPress={() => setViewingImageUri(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close full-screen image preview"
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Text style={styles.fullImageCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.fullImageContent}>
+              {viewingImageUri ? (
+                <Image
+                  source={{ uri: viewingImageUri }}
+                  style={styles.fullImageDisplay}
+                  resizeMode="contain"
+                />
+              ) : null}
+            </View>
+          </SafeAreaView>
         </View>
       </Modal>
 
       {/* EXTEND PLAN MODAL */}
-      <Modal animationType="slide" transparent visible={!!extendTarget} onRequestClose={() => setExtendTarget(null)}>
+      <Modal
+        animationType="slide"
+        transparent
+        visible={!!extendTarget}
+        onRequestClose={() => {
+          if (showExtendDatePicker) {
+            setShowExtendDatePicker(false);
+          } else {
+            setExtendTarget(null);
+          }
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContainer, { padding: 20 }]}>
             <Text style={styles.modalTitle}>Extend Subscription Plan</Text>
             <Text style={{ fontSize: 13, color: '#64748B', marginTop: 4, marginBottom: 14 }}>
-              {extendTarget?.userId?.fullName || 'Student'} • Current Expiry: {formatDisplayDate(currentSavedToDate)}
+              {formatStudentDisplayName(extendTarget?.userId?.fullName)} • Current Expiry: {formatDisplayDate(currentSavedToDate)}
             </Text>
 
-            <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.inputLabel}>Months (1–50)</Text>
                 <TextInput
-                  style={styles.modalInput}
+                  style={[styles.modalInput, { marginBottom: 0 }]}
                   keyboardType="number-pad"
                   value={extendMonths}
                   onChangeText={handleExtendMonthsChange}
@@ -1768,13 +2164,15 @@ export default function AdminStudentsScreen() {
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.inputLabel}>New Expiry (YYYY-MM-DD)</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  value={extendToDate}
-                  onChangeText={handleExtendToDateChange}
-                  placeholder="YYYY-MM-DD"
-                />
+                <Text style={styles.inputLabel}>New Expiry</Text>
+                <TouchableOpacity
+                  style={styles.datePickerFieldBtn}
+                  onPress={() => setShowExtendDatePicker(true)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.datePickerFieldValue}>{formatDisplayDate(extendToDate)}</Text>
+                  <Text style={styles.datePickerFieldSub}>{extendToDate || 'Select date'}</Text>
+                </TouchableOpacity>
               </View>
             </View>
 
@@ -1802,7 +2200,14 @@ export default function AdminStudentsScreen() {
             </View>
 
             <View style={styles.editActionsRow}>
-              <TouchableOpacity style={styles.cancelEditBtn} onPress={() => setExtendTarget(null)} disabled={extendingPlan}>
+              <TouchableOpacity
+                style={styles.cancelEditBtn}
+                onPress={() => {
+                  setShowExtendDatePicker(false);
+                  setExtendTarget(null);
+                }}
+                disabled={extendingPlan}
+              >
                 <Text style={styles.cancelEditText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -1818,6 +2223,22 @@ export default function AdminStudentsScreen() {
               </TouchableOpacity>
             </View>
           </View>
+          <DatePickerModal
+            inline
+            visible={showExtendDatePicker}
+            title="Select New Expiry Date"
+            value={extendToDate}
+            minDate={
+              currentSavedToDate && /^\d{4}-\d{2}-\d{2}$/.test(currentSavedToDate)
+                ? (() => {
+                  const [y, m, d] = currentSavedToDate.split('-').map(Number);
+                  return formatYMD(new Date(y, m - 1, d + 1));
+                })()
+                : undefined
+            }
+            onSelect={(picked) => handleExtendToDateChange(picked)}
+            onClose={() => setShowExtendDatePicker(false)}
+          />
         </View>
       </Modal>
 
@@ -1827,7 +2248,7 @@ export default function AdminStudentsScreen() {
           <View style={[styles.modalContainer, { padding: 20 }]}>
             <Text style={styles.modalTitle}>Reset Student Password</Text>
             <Text style={{ fontSize: 13, color: '#64748B', marginTop: 4, marginBottom: 14 }}>
-              Set a new login password for {passwordTarget?.userId?.fullName || 'Student'}:
+              Set a new login password for {formatStudentDisplayName(passwordTarget?.userId?.fullName)}:
             </Text>
 
             <Text style={styles.inputLabel}>New Password (min 4 characters) *</Text>
@@ -1903,6 +2324,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
     marginBottom: 8,
   },
   studentHeaderLeft: {
@@ -1910,6 +2332,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     flex: 1,
+    minWidth: 0,
   },
   cardAvatar: {
     width: 42,
@@ -1937,11 +2360,13 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 16,
     fontWeight: '800',
+    flexShrink: 1,
   },
   cardSubText: {
     color: '#64748B',
     fontSize: 11,
     fontWeight: '600',
+    flexShrink: 1,
   },
   badge: {
     paddingHorizontal: 8,
@@ -1965,7 +2390,9 @@ const styles = StyleSheet.create({
   },
   miniMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
+    gap: 6,
     marginTop: 6,
     paddingTop: 6,
     borderTopWidth: 1,
@@ -2058,6 +2485,80 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     color: '#0F172A',
+    textAlign: 'center',
+    marginTop: 8,
+    width: '100%',
+  },
+  tapPhotoHint: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#2563EB',
+    marginTop: 6,
+  },
+  fullImageBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(10, 15, 28, 0.96)',
+    zIndex: 9999,
+  },
+  fullImageSafeArea: {
+    flex: 1,
+    justifyContent: 'space-between',
+  },
+  fullImageTopBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  fullImageCloseBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullImageCloseText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  fullImageContent: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullImageDisplay: {
+    width: '100%',
+    height: '100%',
+  },
+  datePickerFieldBtn: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  datePickerFieldValue: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#1E3A8A',
+  },
+  datePickerFieldSub: {
+    fontSize: 10.5,
+    color: '#64748B',
+    marginTop: 2,
   },
   profileIdText: {
     fontSize: 12,
@@ -2322,5 +2823,107 @@ const styles = StyleSheet.create({
   slotPickerTextSelected: {
     color: '#2563EB',
     fontWeight: '800',
+  },
+  amenitySectionWrap: {
+    marginBottom: 12,
+  },
+  collapsibleSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 8,
+  },
+  amenitySectionTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+    flexShrink: 1,
+  },
+  collapsibleSubText: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  removeAmenityBtn: {
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  clearSelectionText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  noItemsText: {
+    fontSize: 12,
+    color: '#64748B',
+    fontStyle: 'italic',
+    marginBottom: 8,
+  },
+  floorGroupCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    marginBottom: 8,
+  },
+  floorHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  floorHeaderTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F172A',
+    flex: 1,
+    flexShrink: 1,
+  },
+  floorExpandIcon: {
+    fontSize: 12,
+    color: '#2563EB',
+    fontWeight: '700',
+    flexShrink: 0,
+  },
+  compactItemsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  compactPill: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    minWidth: 54,
+    alignItems: 'center',
+  },
+  compactPillSelected: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  compactPillText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  compactPillTextSelected: {
+    color: '#FFFFFF',
   },
 });

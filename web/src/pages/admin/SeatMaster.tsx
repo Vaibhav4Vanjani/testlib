@@ -1458,7 +1458,7 @@ export const AdminSeatMaster: React.FC = () => {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Seat Number Prefix (Optional)</label>
+            <label className="form-label">Seat Number Prefix </label>
             <input
               type="text"
               className="form-input"
@@ -1470,7 +1470,7 @@ export const AdminSeatMaster: React.FC = () => {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <div className="form-group">
-              <label className="form-label">Starting Number (Optional)</label>
+              <label className="form-label">Starting Number </label>
               <input
                 type="number"
                 className="form-input"

@@ -299,7 +299,6 @@ export const SuperAdminLibraries: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #E2E8F0', paddingBottom: '12px' }}>
               <div>
                 <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>{selectedLibrary.name}</h3>
-                <span style={{ fontSize: '13px', color: '#64748B' }}>Code: {selectedLibrary.code}</span>
               </div>
               {!isEditingDetails && (
                 <button className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 12px' }} onClick={() => setIsEditingDetails(true)}>

@@ -1,8 +1,9 @@
 import { API_BASE_URL } from '../constants/config';
 import { getAccessToken, getRefreshToken, saveTokens } from '../utils/secureStore';
 import { useAuthStore } from '../store/authStore';
+import { getFriendlyErrorMessage } from '../utils/errorMessages';
 import { router } from 'expo-router';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 
 export interface IApiResponse<T = any> {
   success: boolean;
@@ -22,7 +23,7 @@ function handleSessionExpiredAlert() {
 
   Alert.alert(
     'Session Expired',
-    'Your session has expired. Please log in again to continue.',
+    'Your session has expired. Please log in again.',
     [
       {
         text: 'Log In',
@@ -41,6 +42,141 @@ function handleSessionExpiredAlert() {
   }, 4000);
 }
 
+function isFormDataBody(body: unknown): body is FormData {
+  return (
+    typeof FormData !== 'undefined' &&
+    body != null &&
+    (body instanceof FormData || typeof (body as any).getParts === 'function')
+  );
+}
+
+function sendFormDataXhr(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  formData: FormData,
+  timeoutMs: number,
+  externalSignal?: AbortSignal | null
+): Promise<{ status: number; responseText: string }> {
+  return new Promise((resolve, reject) => {
+    if (externalSignal?.aborted) {
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      reject(err);
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open(method || 'POST', url);
+    xhr.timeout = timeoutMs;
+
+    Object.entries(headers).forEach(([key, val]) => {
+      // Let native XHR generate the multipart/form-data boundary header automatically.
+      if (key.toLowerCase() !== 'content-type' && val !== undefined) {
+        xhr.setRequestHeader(key, val);
+      }
+    });
+
+    let settled = false;
+    const cleanup = () => {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    };
+
+    const onExternalAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      xhr.abort();
+      const err = new Error('The operation was aborted.');
+      err.name = 'AbortError';
+      reject(err);
+    };
+
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort);
+    }
+
+    xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({
+        status: xhr.status,
+        responseText: typeof xhr.responseText === 'string' ? xhr.responseText : '',
+      });
+    };
+
+    xhr.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Network request failed'));
+    };
+
+    xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const err = new Error('Request timed out');
+      err.name = 'AbortError';
+      reject(err);
+    };
+
+    xhr.send(formData as any);
+  });
+}
+
+async function performTransport(
+  url: string,
+  options: RequestInit,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<{ status: number; rawText: string }> {
+  const externalSignal = options.signal;
+
+  // On native, React Native's FormData parts ({ uri, name, type } and strings) must go
+  // through XMLHttpRequest because Expo SDK 58's fetch polyfill rejects RN FormDataPart objects.
+  if (Platform.OS !== 'web' && isFormDataBody(options.body)) {
+    const { status, responseText } = await sendFormDataXhr(
+      url,
+      options.method || 'POST',
+      headers,
+      options.body,
+      timeoutMs,
+      externalSignal
+    );
+    return { status, rawText: responseText };
+  }
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort);
+    }
+  }
+
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+    const rawText = await response.text();
+    return { status: response.status, rawText };
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 export async function apiRequest<T = any>(
   endpoint: string,
   optionsOrMethod?: RequestInit | string,
@@ -50,7 +186,7 @@ export async function apiRequest<T = any>(
   let options: RequestInit = {};
 
   if (typeof optionsOrMethod === 'string') {
-    const isFormData = typeof FormData !== 'undefined' && bodyData instanceof FormData;
+    const isFormData = isFormDataBody(bodyData);
     options = {
       method: optionsOrMethod,
       ...(bodyData !== undefined ? { body: isFormData ? bodyData : JSON.stringify(bodyData) } : {}),
@@ -58,13 +194,14 @@ export async function apiRequest<T = any>(
   } else if (optionsOrMethod) {
     options = optionsOrMethod;
   }
+
   const token = await getAccessToken();
 
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
   };
 
-  if (!(options.body instanceof FormData)) {
+  if (!isFormDataBody(options.body)) {
     headers['Content-Type'] = 'application/json';
   }
 
@@ -73,20 +210,14 @@ export async function apiRequest<T = any>(
   }
 
   const url = `${API_BASE_URL}${endpoint}`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    let response = await fetch(url, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+    let { status, rawText } = await performTransport(url, options, headers, timeoutMs);
+    const isAuthCredentialEndpoint =
+      endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/refresh-token');
 
-    clearTimeout(timeoutId);
-
-    // Token Expiration -> Attempt Refresh Rotation
-    if (response.status === 401) {
+    // Token Expiration -> Attempt Refresh Rotation (never for login credentials 401)
+    if (status === 401 && !isAuthCredentialEndpoint) {
       const refreshToken = await getRefreshToken();
       let refreshedSuccessfully = false;
 
@@ -109,29 +240,20 @@ export async function apiRequest<T = any>(
             await saveTokens(refreshData.data.accessToken, refreshData.data.refreshToken);
             headers['Authorization'] = `Bearer ${refreshData.data.accessToken}`;
 
-            // Retry original request with new token
-            const retryController = new AbortController();
-            const retryTimeoutId = setTimeout(() => retryController.abort(), timeoutMs);
+            const retried = await performTransport(url, options, headers, timeoutMs);
+            status = retried.status;
+            rawText = retried.rawText;
 
-            response = await fetch(url, {
-              ...options,
-              headers,
-              signal: retryController.signal,
-            });
-
-            clearTimeout(retryTimeoutId);
-
-            if (response.status !== 401) {
+            if (status !== 401) {
               refreshedSuccessfully = true;
             }
           }
-        } catch (e) {
+        } catch {
           // Token refresh failed due to network error or expired refresh token
         }
       }
 
-      // If refresh failed or was not possible and response is still 401
-      if (!refreshedSuccessfully && response.status === 401) {
+      if (!refreshedSuccessfully && status === 401) {
         await useAuthStore.getState().logout();
         handleSessionExpiredAlert();
 
@@ -139,27 +261,75 @@ export async function apiRequest<T = any>(
           success: false,
           error: {
             code: 'SESSION_EXPIRED',
-            message: 'Session expired. Please log in again.',
+            message: 'Your session has expired. Please log in again.',
           },
         };
       }
     }
 
-    const data: IApiResponse<T> = await response.json();
+    let data: IApiResponse<T> | null = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as IApiResponse<T>;
+      } catch {
+        data = null;
+      }
+    }
+
+    if (!data) {
+      return {
+        success: false,
+        error: {
+          code: status >= 500 ? 'SERVER_ERROR' : 'INVALID_RESPONSE',
+          message:
+            status >= 500
+              ? "We're unable to process your request right now. Please try again shortly."
+              : 'Something went wrong. Please try again.',
+        },
+      };
+    }
+
     if (!data.success && (data.error?.code === 'TOKEN_EXPIRED' || data.error?.code === 'UNAUTHORIZED')) {
-      await useAuthStore.getState().logout();
-      handleSessionExpiredAlert();
+      if (!endpoint.startsWith('/auth/login')) {
+        await useAuthStore.getState().logout();
+        handleSessionExpiredAlert();
+        return {
+          ...data,
+          error: {
+            code: data.error.code,
+            message: 'Your session has expired. Please log in again.',
+          },
+        };
+      }
+    }
+
+    if (!data.success && data.error) {
+      const errorCtx = endpoint.startsWith('/auth/login') ? 'login' : 'generic';
+      data = {
+        ...data,
+        error: {
+          ...data.error,
+          message: getFriendlyErrorMessage(
+            { status, message: data.error.message },
+            errorCtx
+          ),
+        },
+      };
     }
 
     return data;
   } catch (error: any) {
-    clearTimeout(timeoutId);
-    if (error.name === 'AbortError') {
+    const rawMsg = typeof error?.message === 'string' ? error.message : '';
+    const isCancelledOrTimeout =
+      error?.name === 'AbortError' ||
+      /abort|canceled|cancelled|timed?\s*out/i.test(rawMsg);
+
+    if (isCancelledOrTimeout) {
       return {
         success: false,
         error: {
           code: 'TIMEOUT_ERROR',
-          message: 'Request timed out. Please check server connection and tap to retry.',
+          message: 'Unable to connect. Please check your internet connection and try again.',
         },
       };
     }
@@ -168,7 +338,7 @@ export async function apiRequest<T = any>(
       success: false,
       error: {
         code: 'NETWORK_ERROR',
-        message: error.message || 'Unable to connect to NextLib server. Please check connection.',
+        message: getFriendlyErrorMessage(error, endpoint.startsWith('/auth/login') ? 'login' : 'generic'),
       },
     };
   }

@@ -98,7 +98,6 @@ export const SuperAdminAnalytics: React.FC = () => {
                             <Building2 size={20} style={{ color: '#4F46E5' }} />
                             <div>
                               <div style={{ fontWeight: 800, fontSize: '15px', color: '#0F172A' }}>{lib.libraryName}</div>
-                              <div style={{ fontSize: '12px', color: '#64748B' }}>Code: {lib.libraryCode}</div>
                             </div>
                           </div>
                         </td>

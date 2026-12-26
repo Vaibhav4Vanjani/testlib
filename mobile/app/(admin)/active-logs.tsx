@@ -12,41 +12,65 @@ import {
   Modal,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '../../src/services/api.client';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
-import { formatDate } from '../../src/utils/dates';
+import { formatDate, formatDateDDMMMYYYY } from '../../src/utils/dates';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { useDebounce } from '../../src/hooks/useDebounce';
+
+function resolveStudentPhotoUrl(studentObj: any): string | null {
+  if (!studentObj) return null;
+  const candidate = studentObj.profilePictureUrl || studentObj.profilePicture;
+  return getFullImageUrl(candidate);
+}
 
 export default function ActiveLogsScreen() {
   const queryClient = useQueryClient();
-  const [selectedDate, setSelectedDate] = useState(formatDate(new Date()));
+  const [todayDate, setTodayDate] = useState(() => formatDate(new Date()));
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const debouncedSearchQuery = useDebounce(searchQuery, 250);
   const [checkingOutId, setCheckingOutId] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxLoading, setLightboxLoading] = useState(false);
+  const [lightboxError, setLightboxError] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const { data, isLoading, isRefetching, refetch } = useQuery({
-    queryKey: ['active-attendance-logs', selectedDate],
-    queryFn: async () => {
-      const res = await apiRequest(`/attendance/active-logs?date=${encodeURIComponent(selectedDate)}`);
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch logs');
+    queryKey: ['active-attendance-logs', todayDate],
+    queryFn: async ({ signal }) => {
+      const currentLocalToday = formatDate(new Date());
+      const res = await apiRequest(
+        `/attendance/active-logs?date=${encodeURIComponent(currentLocalToday)}`,
+        { signal }
+      );
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
+    staleTime: 15 * 1000,
   });
 
   useFocusEffect(
     useCallback(() => {
-      refetch();
-    }, [refetch])
+      const currentLocalToday = formatDate(new Date());
+      if (currentLocalToday !== todayDate) {
+        setTodayDate(currentLocalToday);
+      } else {
+        refetch();
+      }
+    }, [todayDate, refetch])
   );
 
   const activeSessions = useMemo(() => {
     const raw: any[] = data?.activeSessions || [];
-    if (!searchQuery.trim()) return raw;
-    const q = searchQuery.toLowerCase().trim();
+    if (!debouncedSearchQuery.trim()) return raw;
+    const q = debouncedSearchQuery.toLowerCase().trim();
     return raw.filter((sess) => {
       const name = sess.studentId?.userId?.fullName || '';
       const phone = sess.studentId?.userId?.phone || '';
@@ -59,12 +83,12 @@ export default function ActiveLogsScreen() {
         String(seat).toLowerCase().includes(q)
       );
     });
-  }, [data, searchQuery]);
+  }, [data, debouncedSearchQuery]);
 
   const recentHistory = useMemo(() => {
     const raw: any[] = data?.recentHistory || [];
-    if (!searchQuery.trim()) return raw;
-    const q = searchQuery.toLowerCase().trim();
+    if (!debouncedSearchQuery.trim()) return raw;
+    const q = debouncedSearchQuery.toLowerCase().trim();
     return raw.filter((sess) => {
       const name = sess.studentId?.userId?.fullName || '';
       const phone = sess.studentId?.userId?.phone || '';
@@ -77,13 +101,23 @@ export default function ActiveLogsScreen() {
         String(seat).toLowerCase().includes(q)
       );
     });
-  }, [data, searchQuery]);
+  }, [data, debouncedSearchQuery]);
+
+  const handleOpenPhoto = useCallback((photoUrl: string) => {
+    setLightboxError(false);
+    setLightboxLoading(true);
+    setLightboxUrl(photoUrl);
+  }, []);
+
+  const handleMarkImageFailed = useCallback((key: string) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  }, []);
 
   const handleForceCheckout = (sess: any) => {
-    const name = sess.studentId?.userId?.fullName || 'Student';
+    const sName = formatStudentDisplayName(sess.studentId?.userId?.fullName);
     Alert.alert(
       'Force Check-Out',
-      `Mark "${name}" as checked out right now?`,
+      `Mark "${sName}" as checked out right now?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -92,16 +126,18 @@ export default function ActiveLogsScreen() {
           onPress: async () => {
             setCheckingOutId(sess._id);
             try {
-              const res = await apiRequest(`/attendance/sessions/${sess._id}/checkout`, 'POST');
+              const res = await apiRequest(`/attendance/${sess._id}/force-checkout`, 'POST');
               if (res.success) {
-                Alert.alert('Checked Out ✅', `${name} has been checked out.`);
+                Alert.alert('Checked Out ✅', `${sName} marked as checked out.`);
                 refetch();
                 queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-dashboard-active-logs'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-students'] });
               } else {
-                Alert.alert('Checkout Failed', res.error?.message || 'Unable to check out session.');
+                Alert.alert('Error', res.error?.message || 'Failed to force check-out');
               }
             } catch (e: any) {
-              Alert.alert('Error', e?.message || 'Checkout failed.');
+              Alert.alert('Error', e?.message || 'Error checking out student');
             } finally {
               setCheckingOutId(null);
             }
@@ -114,12 +150,40 @@ export default function ActiveLogsScreen() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#38BDF8" />
+        <ActivityIndicator size="large" color="#2563EB" />
       </View>
     );
   }
 
   const activeCount = data?.activeCount || 0;
+
+  const renderAvatar = (sess: any, name: string) => {
+    const photoUrl = resolveStudentPhotoUrl(sess.studentId);
+    const cacheKey = `${sess._id}:${photoUrl || ''}`;
+    const canShowImage = !!photoUrl && !failedImages[cacheKey];
+
+    return (
+      <TouchableOpacity
+        disabled={!canShowImage}
+        onPress={() => canShowImage && handleOpenPhoto(photoUrl!)}
+        activeOpacity={0.75}
+        accessibilityRole={canShowImage ? 'button' : undefined}
+        accessibilityLabel={canShowImage ? `View profile photo for ${name}` : undefined}
+      >
+        {canShowImage ? (
+          <Image
+            source={{ uri: photoUrl! }}
+            style={styles.avatar}
+            onError={() => handleMarkImageFailed(cacheKey)}
+          />
+        ) : (
+          <View style={[styles.avatar, styles.avatarPlaceholder]}>
+            <Text style={styles.avatarInitial}>{name.charAt(0).toUpperCase()}</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -127,17 +191,15 @@ export default function ActiveLogsScreen() {
 
       <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor="#38BDF8" />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor="#2563EB" />}
       >
-        <Text style={styles.headerTitle}>Entry / Exit Logs</Text>
-        <Text style={styles.subTitle}>Active check-ins & completed check-outs by date</Text>
-
         <View style={styles.activeCounterCard}>
           <Text style={styles.counterLabel}>STUDENTS CURRENTLY INSIDE</Text>
           <Text style={styles.counterValue}>🟢 {activeCount}</Text>
+          <Text style={styles.todayTag}>Today • {formatDateDDMMMYYYY(todayDate)}</Text>
         </View>
 
-        {/* Search & Date Controls */}
+        {/* Search Control */}
         <TextInput
           style={styles.searchInput}
           placeholder="🔍 Search by name, phone, ID card, or seat..."
@@ -145,23 +207,6 @@ export default function ActiveLogsScreen() {
           value={searchQuery}
           onChangeText={setSearchQuery}
         />
-
-        <View style={styles.dateRow}>
-          <Text style={styles.dateLabel}>Date:</Text>
-          <TextInput
-            style={styles.dateInput}
-            value={selectedDate}
-            onChangeText={setSelectedDate}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor="#64748B"
-          />
-          <TouchableOpacity
-            style={styles.todayBtn}
-            onPress={() => setSelectedDate(formatDate(new Date()))}
-          >
-            <Text style={styles.todayBtnText}>Today</Text>
-          </TouchableOpacity>
-        </View>
 
         {/* Filter Chips */}
         <View style={styles.filterRow}>
@@ -191,28 +236,16 @@ export default function ActiveLogsScreen() {
               </View>
             ) : (
               activeSessions.map((sess: any) => {
-                const name = sess.studentId?.userId?.fullName || 'Student';
+                const name = formatStudentDisplayName(sess.studentId?.userId?.fullName);
                 const phone = sess.studentId?.userId?.phone || '';
                 const seatNo = sess.studentId?.currentSeatId?.seatNumber;
-                const photoUrl = getFullImageUrl(sess.studentId?.profilePicture);
 
                 return (
                   <View key={sess._id} style={styles.logCard}>
-                    <TouchableOpacity
-                      disabled={!photoUrl}
-                      onPress={() => photoUrl && setLightboxUrl(photoUrl)}
-                    >
-                      {photoUrl ? (
-                        <Image source={{ uri: photoUrl }} style={styles.avatar} />
-                      ) : (
-                        <View style={[styles.avatar, styles.avatarPlaceholder]}>
-                          <Text style={styles.avatarInitial}>{name.charAt(0).toUpperCase()}</Text>
-                        </View>
-                      )}
-                    </TouchableOpacity>
+                    {renderAvatar(sess, name)}
 
                     <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={styles.studentName}>{name}</Text>
+                      <Text style={styles.studentName} numberOfLines={2}>{name}</Text>
                       <Text style={styles.timeText}>
                         In: {new Date(sess.checkInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         {seatNo ? ` • 🪑 Seat ${seatNo}` : ''}
@@ -221,9 +254,6 @@ export default function ActiveLogsScreen() {
                     </View>
 
                     <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                      <View style={styles.badgeActive}>
-                        <Text style={styles.badgeText}>INSIDE</Text>
-                      </View>
                       <TouchableOpacity
                         style={styles.checkoutBtn}
                         onPress={() => handleForceCheckout(sess)}
@@ -246,31 +276,19 @@ export default function ActiveLogsScreen() {
             <Text style={styles.sectionHeader}>Completed Checkouts ({recentHistory.length})</Text>
             {recentHistory.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Text style={styles.emptyText}>No completed checkouts found for this date.</Text>
+                <Text style={styles.emptyText}>No completed checkouts found for today.</Text>
               </View>
             ) : (
               recentHistory.map((sess: any) => {
-                const name = sess.studentId?.userId?.fullName || 'Student';
+                const name = formatStudentDisplayName(sess.studentId?.userId?.fullName);
                 const seatNo = sess.studentId?.currentSeatId?.seatNumber;
-                const photoUrl = getFullImageUrl(sess.studentId?.profilePicture);
 
                 return (
                   <View key={sess._id} style={styles.logCard}>
-                    <TouchableOpacity
-                      disabled={!photoUrl}
-                      onPress={() => photoUrl && setLightboxUrl(photoUrl)}
-                    >
-                      {photoUrl ? (
-                        <Image source={{ uri: photoUrl }} style={styles.avatar} />
-                      ) : (
-                        <View style={[styles.avatar, styles.avatarPlaceholder]}>
-                          <Text style={styles.avatarInitial}>{name.charAt(0).toUpperCase()}</Text>
-                        </View>
-                      )}
-                    </TouchableOpacity>
+                    {renderAvatar(sess, name)}
 
                     <View style={{ flex: 1, marginLeft: 10 }}>
-                      <Text style={styles.studentName}>{name}</Text>
+                      <Text style={styles.studentName} numberOfLines={2}>{name}</Text>
                       <Text style={styles.timeText}>
                         Duration: {sess.durationMinutes || 0} mins{seatNo ? ` • 🪑 Seat ${seatNo}` : ''}
                       </Text>
@@ -287,12 +305,45 @@ export default function ActiveLogsScreen() {
         )}
       </ScrollView>
 
-      <Modal visible={!!lightboxUrl} transparent animationType="fade" onRequestClose={() => setLightboxUrl(null)}>
+      <Modal
+        visible={!!lightboxUrl}
+        transparent
+        statusBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setLightboxUrl(null)}
+      >
         <View style={styles.lightboxOverlay}>
-          <TouchableOpacity style={styles.lightboxClose} onPress={() => setLightboxUrl(null)}>
-            <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>✕ Close</Text>
-          </TouchableOpacity>
-          {lightboxUrl ? <Image source={{ uri: lightboxUrl }} style={styles.lightboxImg} resizeMode="contain" /> : null}
+          <SafeAreaView style={styles.lightboxSafeArea} edges={['top', 'bottom', 'left', 'right']}>
+            <View style={styles.lightboxTopBar}>
+              <TouchableOpacity
+                style={styles.lightboxClose}
+                onPress={() => setLightboxUrl(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Close full-screen image preview"
+              >
+                <Text style={styles.lightboxCloseText}>✕ Close</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.lightboxBody}>
+              {lightboxLoading && !lightboxError ? (
+                <ActivityIndicator size="large" color="#FFFFFF" style={styles.lightboxSpinner} />
+              ) : null}
+              {lightboxError ? (
+                <Text style={styles.lightboxErrorText}>Unable to load image. It may no longer be available.</Text>
+              ) : lightboxUrl ? (
+                <Image
+                  source={{ uri: lightboxUrl }}
+                  style={styles.lightboxImg}
+                  resizeMode="contain"
+                  onLoadEnd={() => setLightboxLoading(false)}
+                  onError={() => {
+                    setLightboxLoading(false);
+                    setLightboxError(true);
+                  }}
+                />
+              ) : null}
+            </View>
+          </SafeAreaView>
         </View>
       </Modal>
     </View>
@@ -303,8 +354,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16, paddingBottom: 40 },
   loadingContainer: { flex: 1, backgroundColor: '#F8FAFC', justifyContent: 'center', alignItems: 'center' },
-  headerTitle: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
-  subTitle: { fontSize: 13.5, color: '#64748B', marginTop: 4, marginBottom: 16 },
   activeCounterCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
@@ -316,6 +365,16 @@ const styles = StyleSheet.create({
   },
   counterLabel: { color: '#64748B', fontSize: 12, fontWeight: '800', letterSpacing: 1 },
   counterValue: { color: '#16A34A', fontSize: 30, fontWeight: '900', marginTop: 4 },
+  todayTag: {
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E40AF',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
   searchInput: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -325,25 +384,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     color: '#0F172A',
-    marginBottom: 10,
+    marginBottom: 12,
   },
-  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  dateLabel: { fontSize: 13, fontWeight: '700', color: '#334155' },
-  dateInput: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 13,
-    color: '#0F172A',
-  },
-  todayBtn: { backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
-  todayBtnText: { fontSize: 12, fontWeight: '800', color: '#2563EB' },
-  filterRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
-  filterChip: { flex: 1, paddingVertical: 8, borderRadius: 8, backgroundColor: '#E2E8F0', alignItems: 'center' },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  filterChip: { flexGrow: 1, minWidth: 88, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8, backgroundColor: '#E2E8F0', alignItems: 'center' },
   filterChipActive: { backgroundColor: '#2563EB' },
   filterText: { fontSize: 12, fontWeight: '700', color: '#475569' },
   filterTextActive: { color: '#FFFFFF' },
@@ -363,7 +407,7 @@ const styles = StyleSheet.create({
   avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#E2E8F0' },
   avatarPlaceholder: { backgroundColor: '#EFF6FF', justifyContent: 'center', alignItems: 'center' },
   avatarInitial: { fontSize: 16, fontWeight: '800', color: '#2563EB' },
-  studentName: { color: '#0F172A', fontWeight: '700', fontSize: 14.5 },
+  studentName: { color: '#0F172A', fontWeight: '700', fontSize: 14.5, flexShrink: 1 },
   timeText: { color: '#475569', fontSize: 12, marginTop: 2 },
   phoneText: { color: '#64748B', fontSize: 11, marginTop: 1 },
   badgeActive: { backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
@@ -371,7 +415,20 @@ const styles = StyleSheet.create({
   badgeText: { color: '#15803D', fontWeight: '800', fontSize: 10.5 },
   checkoutBtn: { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   checkoutBtnText: { fontSize: 11, fontWeight: '800', color: '#DC2626' },
-  lightboxOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  lightboxClose: { alignSelf: 'flex-end', backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, marginBottom: 12 },
-  lightboxImg: { width: '100%', height: 360, borderRadius: 12 },
+  lightboxOverlay: { flex: 1, backgroundColor: 'rgba(10, 15, 28, 0.96)' },
+  lightboxSafeArea: { flex: 1, justifyContent: 'space-between' },
+  lightboxTopBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+  lightboxClose: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  lightboxCloseText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  lightboxBody: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 24 },
+  lightboxSpinner: { position: 'absolute' },
+  lightboxErrorText: { color: '#E2E8F0', fontSize: 14, textAlign: 'center', paddingHorizontal: 20 },
+  lightboxImg: { width: '100%', height: '100%' },
 });

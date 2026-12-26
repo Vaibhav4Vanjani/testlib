@@ -19,6 +19,9 @@ import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { formatShiftTiming } from '../../src/utils/dates';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 export default function PaymentApprovalsScreen() {
   const queryClient = useQueryClient();
@@ -31,7 +34,7 @@ export default function PaymentApprovalsScreen() {
     queryKey: ['pending-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/pending');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch pending payment submissions');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
     retry: 1,
@@ -51,12 +54,15 @@ export default function PaymentApprovalsScreen() {
         queryClient.invalidateQueries({ queryKey: ['pending-payments'] });
         queryClient.invalidateQueries({ queryKey: ['admin-pending-payments'] });
         queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-active-payment-count'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-earnings-overview'] });
         queryClient.invalidateQueries({ queryKey: ['admin-due-payments'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-students'] });
       } else {
-        Alert.alert('Approval Error', res.error?.message || 'Failed to approve payment');
+        Alert.alert('Approval Error', getFriendlyErrorMessage(res.error, 'payment'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Approval Error', getFriendlyErrorMessage(err, 'payment'));
     } finally {
       setProcessingId(null);
     }
@@ -92,11 +98,13 @@ export default function PaymentApprovalsScreen() {
         queryClient.invalidateQueries({ queryKey: ['pending-payments'] });
         queryClient.invalidateQueries({ queryKey: ['admin-pending-payments'] });
         queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-active-payment-count'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-students'] });
       } else {
-        Alert.alert('Rejection Error', res.error?.message || 'Failed to reject payment');
+        Alert.alert('Rejection Error', getFriendlyErrorMessage(res.error, 'payment'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Rejection Error', getFriendlyErrorMessage(err, 'payment'));
     } finally {
       setProcessingId(null);
     }
@@ -114,12 +122,12 @@ export default function PaymentApprovalsScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Payment Approval" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Submissions</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request failed or timed out.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Submissions"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -133,9 +141,6 @@ export default function PaymentApprovalsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <Text style={styles.headerTitle}>Student Payment Approvals</Text>
-        <Text style={styles.subTitle}>Review student-submitted payment proofs & UTRs to approve or reject</Text>
-
         {pendingList.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>✅</Text>
@@ -144,7 +149,7 @@ export default function PaymentApprovalsScreen() {
           </View>
         ) : (
           pendingList.map((pay: any) => {
-            const studentName = pay.studentId?.userId?.fullName || 'Student';
+            const studentName = formatStudentDisplayName(pay.studentId?.userId?.fullName);
             const studentPhone = pay.studentId?.userId?.phone || '';
             const cardNo = pay.studentId?.studentIdCardNo || '';
             const rejectionCount = pay.studentId?.rejectionCount || 0;
@@ -423,17 +428,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 12,
   },
   studentName: {
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    flexShrink: 1,
   },
   studentMeta: {
     fontSize: 12,
     color: '#64748B',
     marginTop: 2,
+    flexShrink: 1,
   },
   amountText: {
     fontSize: 18,
@@ -461,21 +469,28 @@ const styles = StyleSheet.create({
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 6,
   },
   detailLabel: {
     fontSize: 13,
     color: '#64748B',
+    flexShrink: 1,
   },
   detailValue: {
     fontSize: 13,
     fontWeight: '700',
     color: '#1E293B',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   utrValue: {
     fontSize: 13,
     fontWeight: '800',
     color: '#2563EB',
+    flexShrink: 1,
+    textAlign: 'right',
   },
   requestedBox: {
     backgroundColor: '#EFF6FF',
@@ -514,7 +529,9 @@ const styles = StyleSheet.create({
   },
   proofContainer: {
     height: 160,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     borderRadius: 12,
     overflow: 'hidden',
     position: 'relative',
@@ -603,31 +620,42 @@ const styles = StyleSheet.create({
   },
   imageModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
     justifyContent: 'center',
+    padding: 18,
   },
   imageModalSafeArea: {
-    flex: 1,
-    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     padding: 16,
+    maxHeight: '85%',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   imageModalCloseBtn: {
     alignSelf: 'flex-end',
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    paddingHorizontal: 16,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
   },
   imageModalCloseText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    color: '#0F172A',
+    fontWeight: '700',
     fontSize: 13,
   },
   imageModalCard: {
-    flex: 1,
-    marginVertical: 16,
+    height: 380,
+    marginTop: 12,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
   },
   fullProofImage: {
     width: '100%',

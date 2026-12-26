@@ -24,6 +24,10 @@ export interface IPayment extends Document {
   toTime?: string;
   hasSeat?: boolean;
   hasLocker?: boolean;
+  libraryFee?: number;
+  seatFee?: number;
+  lockerFee?: number;
+  discountAmount?: number;
   billingCycleStart?: Date;
   billingCycleEnd?: Date;
   idempotencyKey: string;
@@ -55,6 +59,10 @@ const PaymentSchema = new Schema<IPayment>(
     toTime: { type: String, default: null },
     hasSeat: { type: Boolean, default: false },
     hasLocker: { type: Boolean, default: false },
+    libraryFee: { type: Number, min: 0 },
+    seatFee: { type: Number, min: 0 },
+    lockerFee: { type: Number, min: 0 },
+    discountAmount: { type: Number, min: 0, default: 0 },
     billingCycleStart: { type: Date },
     billingCycleEnd: { type: Date },
     idempotencyKey: { type: String, required: true, unique: true, index: true },

@@ -22,6 +22,7 @@ import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
 
 import {
   HOURLY_TIME_SLOTS,
@@ -251,10 +252,10 @@ export default function LockersScreen() {
         queryClient.invalidateQueries({ queryKey: ['student-lockers-list'] });
         queryClient.invalidateQueries({ queryKey: ['student-payment-history'] });
       } else {
-        Alert.alert('Reservation Failed', res.error?.message || 'Failed to submit reservation.');
+        Alert.alert('Reservation Failed', getFriendlyErrorMessage(res.error, 'payment'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Network error submitting payment proof.');
+      Alert.alert('Reservation Failed', getFriendlyErrorMessage(err, 'payment'));
     } finally {
       setSubmitting(false);
     }
@@ -279,10 +280,12 @@ export default function LockersScreen() {
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
           <Text style={{ fontSize: 48, marginBottom: 12 }}>🔒</Text>
           <Text style={{ fontSize: 18, fontWeight: '800', color: '#DC2626', marginBottom: 8, textAlign: 'center' }}>
-            Locker Reservation Disabled
+            {isLockerDisabled ? 'Locker Reservation Disabled' : 'Unable to Load Lockers'}
           </Text>
           <Text style={{ fontSize: 14, color: '#64748B', textAlign: 'center', marginBottom: 20 }}>
-            {(lockerErr as Error)?.message || 'Locker reservation functionality is currently disabled for your library.'}
+            {isLockerDisabled
+              ? 'Locker reservation is currently disabled for your study centre.'
+              : getFriendlyErrorMessage(lockerErr, 'load')}
           </Text>
           <TouchableOpacity
             style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 }}
@@ -346,9 +349,6 @@ export default function LockersScreen() {
 
   const renderHeader = () => (
     <View style={styles.headerContent}>
-      <Text style={styles.headerTitle}>Locker Reservation</Text>
-      <Text style={styles.subTitle}>Select your desired time slot, choose a floor, and pick an available locker</Text>
-
       {/* Pending Request Rule Banner */}
       {hasPendingReservation && (
         <View style={styles.pendingBanner}>
@@ -393,7 +393,7 @@ export default function LockersScreen() {
         </View>
 
         {/* Duration Preset Chips */}
-        <View style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
           {[1, 2, 3, 6, 12].map((m) => (
             <TouchableOpacity
               key={m}
@@ -784,16 +784,16 @@ export default function LockersScreen() {
 
       {/* VIEW-ONLY FULL IMAGE PREVIEW MODAL */}
       <Modal animationType="fade" transparent visible={!!viewingImageUri} onRequestClose={() => setViewingImageUri(null)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.92)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ width: '100%', maxHeight: '85%', backgroundColor: '#0F172A', borderRadius: 16, overflow: 'hidden', padding: 16, borderWidth: 1, borderColor: '#334155' }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: '100%', maxHeight: '85%', backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden', padding: 16, borderWidth: 1, borderColor: '#E2E8F0' }}>
             {viewingImageUri ? (
-              <Image source={{ uri: viewingImageUri }} style={{ width: '100%', height: 380, backgroundColor: '#020617', borderRadius: 8 }} resizeMode="contain" />
+              <Image source={{ uri: viewingImageUri }} style={{ width: '100%', height: 380, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }} resizeMode="contain" />
             ) : null}
             <TouchableOpacity
-              style={{ backgroundColor: '#EF4444', paddingVertical: 12, borderRadius: 10, marginTop: 16, alignItems: 'center' }}
+              style={{ backgroundColor: '#2563EB', paddingVertical: 12, borderRadius: 10, marginTop: 14, alignItems: 'center' }}
               onPress={() => setViewingImageUri(null)}
             >
-              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>Close</Text>
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 15 }}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -979,7 +979,8 @@ const styles = StyleSheet.create({
   },
   legendRow: {
     flexDirection: 'row',
-    gap: 16,
+    flexWrap: 'wrap',
+    gap: 12,
     marginBottom: 16,
     justifyContent: 'center',
   },
@@ -1003,11 +1004,11 @@ const styles = StyleSheet.create({
   bgCurrent: { backgroundColor: '#2563EB' },
   columnWrapper: {
     justifyContent: 'space-between',
-    gap: 10,
+    gap: 8,
     marginBottom: 10,
   },
   lockerCard: {
-    width: '48.5%',
+    width: '48%',
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 14,
@@ -1145,7 +1146,7 @@ const styles = StyleSheet.create({
   uploadTitle: { fontSize: 14, fontWeight: '800', color: '#2563EB' },
   uploadSub: { fontSize: 11, color: '#64748B', marginTop: 2 },
   imagePreviewCard: { alignItems: 'center', marginBottom: 16 },
-  previewImage: { width: '100%', height: 180, borderRadius: 10, resizeMode: 'contain', backgroundColor: '#0F172A' },
+  previewImage: { width: '100%', height: 180, borderRadius: 10, resizeMode: 'contain', backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0' },
   previewActionRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
   changeImageBtn: { flex: 1, paddingVertical: 8, paddingHorizontal: 10, backgroundColor: '#E0F2FE', borderRadius: 8, borderWidth: 1, borderColor: '#BAE6FD', alignItems: 'center' },
   changeImageText: { color: '#0284C7', fontSize: 12, fontWeight: '800' },

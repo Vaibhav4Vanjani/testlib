@@ -117,13 +117,9 @@ export default function SuperAdminNotificationsScreen() {
 
       <ScrollView
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetchHistory(); }} />}
       >
-        <Text style={styles.headerTitle}>Global Broadcast System</Text>
-        <Text style={styles.subTitle}>
-          Publish system announcements to all libraries or a specific library tenant
-        </Text>
-
         <View style={styles.card}>
           <Text style={styles.label}>Target Scope *</Text>
           <View style={styles.scopeRow}>

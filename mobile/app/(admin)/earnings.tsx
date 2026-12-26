@@ -6,14 +6,16 @@ import {
   ScrollView,
   ActivityIndicator,
   TouchableOpacity,
-  TextInput,
   RefreshControl,
 } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
 import { formatDate, formatDisplayDate } from '../../src/utils/dates';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 export default function EarningsScreen() {
   const today = new Date();
@@ -22,12 +24,15 @@ export default function EarningsScreen() {
     formatDate(new Date(today.getFullYear(), today.getMonth(), 1))
   );
   const [customToDate, setCustomToDate] = useState(formatDate(today));
+  const [datePickerTarget, setDatePickerTarget] = useState<'FROM' | 'TO' | null>(null);
 
   const getDateRange = () => {
     const now = new Date();
     const todayStr = formatDate(now);
     if (preset === 'CUSTOM') {
-      return { fromDate: customFromDate.trim() || todayStr, toDate: customToDate.trim() || todayStr };
+      const from = customFromDate || todayStr;
+      const to = customToDate || todayStr;
+      return from <= to ? { fromDate: from, toDate: to } : { fromDate: to, toDate: to };
     }
     if (preset === 'LAST_30') {
       const past30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -45,7 +50,7 @@ export default function EarningsScreen() {
     queryKey: ['admin-earnings', preset, dateRange.fromDate, dateRange.toDate],
     queryFn: async () => {
       const res = await apiRequest(`/admin/earnings?fromDate=${dateRange.fromDate}&toDate=${dateRange.toDate}`);
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch earnings');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
   });
@@ -53,7 +58,7 @@ export default function EarningsScreen() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#38BDF8" />
+        <ActivityIndicator size="large" color="#2563EB" />
       </View>
     );
   }
@@ -62,19 +67,12 @@ export default function EarningsScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Financial Revenue Analytics" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-          <Text style={{ fontSize: 16, fontWeight: '800', color: '#DC2626', marginBottom: 6 }}>
-            ⚠️ Failed to Load Revenue Analytics
-          </Text>
-          <Text style={{ fontSize: 13, color: '#64748B', textAlign: 'center', marginBottom: 16 }}>
-            {(error as Error)?.message || 'Network error'}
-          </Text>
-          <TouchableOpacity
-            onPress={() => refetch()}
-            style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 10 }}
-          >
-            <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>🔄 Retry</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Revenue Analytics"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -84,8 +82,6 @@ export default function EarningsScreen() {
   const membershipRev = data?.membershipRevenue || 0;
   const seatRev = data?.seatRevenue || 0;
   const lockerRev = data?.lockerRevenue || 0;
-  const trendData: any[] = data?.trendData || [];
-  const maxTrendRev = Math.max(1, ...trendData.map((d: any) => Number(d.revenue) || 0));
 
   const mPercent = totalRev > 0 ? Math.round((membershipRev / totalRev) * 100) : 0;
   const sPercent = totalRev > 0 ? Math.round((seatRev / totalRev) * 100) : 0;
@@ -99,9 +95,6 @@ export default function EarningsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <Text style={styles.headerTitle}>Financial Earnings Overview</Text>
-        <Text style={styles.subTitle}>Revenue breakdown by Membership, Seats & Lockers</Text>
-
         {/* PRESET FILTER BUTTONS */}
         <View style={[styles.filterRow, { flexWrap: 'wrap' }]}>
           <TouchableOpacity
@@ -131,25 +124,26 @@ export default function EarningsScreen() {
         </View>
 
         {preset === 'CUSTOM' && (
-          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 14 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 4 }}>From Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: '#0F172A' }}
-                value={customFromDate}
-                onChangeText={setCustomFromDate}
-                placeholder="YYYY-MM-DD"
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 4 }}>To Date (YYYY-MM-DD)</Text>
-              <TextInput
-                style={{ backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: '#0F172A' }}
-                value={customToDate}
-                onChangeText={setCustomToDate}
-                placeholder="YYYY-MM-DD"
-              />
-            </View>
+          <View style={styles.customDateRow}>
+            <TouchableOpacity
+              style={styles.datePickerField}
+              onPress={() => setDatePickerTarget('FROM')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.dateFieldLabel}>From Date 📅</Text>
+              <Text style={styles.dateFieldValue}>{formatDisplayDate(customFromDate)}</Text>
+              <Text style={styles.dateFieldSub}>{customFromDate}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.datePickerField}
+              onPress={() => setDatePickerTarget('TO')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.dateFieldLabel}>To Date 📅</Text>
+              <Text style={styles.dateFieldValue}>{formatDisplayDate(customToDate)}</Text>
+              <Text style={styles.dateFieldSub}>{customToDate}</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -201,39 +195,29 @@ export default function EarningsScreen() {
             <Text style={styles.categoryAmount}>₹{lockerRev.toLocaleString()} <Text style={styles.categoryMeta}>({lPercent}%)</Text></Text>
           </View>
         </View>
-
-        {/* DAILY REVENUE TREND TIMELINE */}
-        <Text style={[styles.sectionHeader, { marginTop: 20 }]}>Daily Revenue Trend Timeline</Text>
-        {trendData.length === 0 ? (
-          <View style={styles.categoryCard}>
-            <Text style={{ color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 8 }}>
-              No daily revenue records in this date range.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.categoryCard}>
-            {trendData.map((d: any, idx: number) => {
-              const rev = Number(d.revenue) || 0;
-              const pct = Math.max(4, Math.round((rev / maxTrendRev) * 100));
-              return (
-                <View key={d.date || idx} style={{ marginBottom: idx === trendData.length - 1 ? 0 : 12 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155' }}>
-                      {formatDisplayDate(d.date)}
-                    </Text>
-                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#059669' }}>
-                      ₹{rev.toLocaleString()}
-                    </Text>
-                  </View>
-                  <View style={{ height: 8, backgroundColor: '#F1F5F9', borderRadius: 4, overflow: 'hidden' }}>
-                    <View style={{ width: `${pct}%`, height: '100%', backgroundColor: '#2563EB', borderRadius: 4 }} />
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        )}
       </ScrollView>
+
+      <DatePickerModal
+        visible={datePickerTarget !== null}
+        title={datePickerTarget === 'FROM' ? 'Select From Date' : 'Select To Date'}
+        value={datePickerTarget === 'FROM' ? customFromDate : customToDate}
+        minDate={datePickerTarget === 'TO' ? customFromDate : undefined}
+        maxDate={datePickerTarget === 'FROM' ? customToDate : undefined}
+        onSelect={(picked) => {
+          if (datePickerTarget === 'FROM') {
+            setCustomFromDate(picked);
+            if (customToDate && picked > customToDate) {
+              setCustomToDate(picked);
+            }
+          } else if (datePickerTarget === 'TO') {
+            setCustomToDate(picked);
+            if (customFromDate && picked < customFromDate) {
+              setCustomFromDate(picked);
+            }
+          }
+        }}
+        onClose={() => setDatePickerTarget(null)}
+      />
     </View>
   );
 }
@@ -242,13 +226,24 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16, paddingBottom: 32 },
   loadingContainer: { flex: 1, backgroundColor: '#F8FAFC', justifyContent: 'center', alignItems: 'center' },
-  headerTitle: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
-  subTitle: { fontSize: 13, color: '#64748B', marginTop: 2, marginBottom: 14 },
   filterRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: '#E2E8F0' },
   filterChipActive: { backgroundColor: '#4F46E5' },
   filterChipText: { fontSize: 12, fontWeight: '700', color: '#475569' },
   filterChipTextActive: { color: '#FFFFFF' },
+  customDateRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  datePickerField: {
+    flex: 1,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  dateFieldLabel: { fontSize: 11, fontWeight: '700', color: '#1E40AF', marginBottom: 2 },
+  dateFieldValue: { fontSize: 14.5, fontWeight: '800', color: '#1E3A8A' },
+  dateFieldSub: { fontSize: 10.5, color: '#64748B', marginTop: 2 },
   heroCard: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 20, alignItems: 'center', marginBottom: 20, borderWidth: 2, borderColor: '#10B981' },
   heroLabel: { color: '#64748B', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
   heroValue: { color: '#059669', fontSize: 32, fontWeight: '900', marginTop: 6 },
@@ -256,12 +251,12 @@ const styles = StyleSheet.create({
   sectionHeader: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 10 },
   progressContainer: { flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', marginBottom: 12, backgroundColor: '#E2E8F0' },
   progressBarSegment: { height: '100%' },
-  categoryCard: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 16, borderWidth: 1, borderColor: '#E2E8F0' },
-  categoryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
-  categoryInfo: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  categoryName: { fontSize: 13, fontWeight: '600', color: '#334155' },
-  categoryAmount: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-  categoryMeta: { fontSize: 12, fontWeight: '500', color: '#64748B' },
+  categoryCard: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, borderWidth: 1, borderColor: '#E2E8F0' },
+  categoryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 },
+  categoryInfo: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dot: { width: 12, height: 12, borderRadius: 6 },
+  categoryName: { fontSize: 14, fontWeight: '600', color: '#334155' },
+  categoryAmount: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  categoryMeta: { fontSize: 12, fontWeight: '600', color: '#64748B' },
   divider: { height: 1, backgroundColor: '#F1F5F9', marginVertical: 4 },
 });

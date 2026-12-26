@@ -10,6 +10,8 @@ import {
   Alert,
   Image,
   Modal,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,6 +20,7 @@ import { apiRequest } from '../../src/services/api.client';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
 
 function formatDateDDMonthYYYY(dateString?: string) {
   if (!dateString) return 'N/A';
@@ -68,7 +71,7 @@ export default function PaySaaSScreen() {
         setProofImage(result.assets[0].uri);
       }
     } catch (err: any) {
-      Alert.alert('Image Pick Error', err.message || 'Failed to pick image');
+      Alert.alert('Image Pick Error', getFriendlyErrorMessage(err, 'generic', 'Unable to pick image. Please try again.'));
     }
   };
 
@@ -107,10 +110,10 @@ export default function PaySaaSScreen() {
         queryClient.invalidateQueries({ queryKey: ['admin-saas-payment'] });
         refetch();
       } else {
-        Alert.alert('Submission Error', res.error?.message || 'Failed to submit payment.');
+        Alert.alert('Submission Error', getFriendlyErrorMessage(res.error, 'payment'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An unexpected error occurred.');
+      Alert.alert('Submission Error', getFriendlyErrorMessage(err, 'payment'));
     } finally {
       setSubmitting(false);
     }
@@ -131,10 +134,15 @@ export default function PaySaaSScreen() {
   const isPending = status === 'PENDING_APPROVAL';
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.container}>
       <HamburgerMenu title="App Service Payment" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* OVERDUE / DEFAULTER BANNER */}
         {isOverdue && (
           <View style={styles.overdueBanner}>
@@ -313,21 +321,22 @@ export default function PaySaaSScreen() {
 
       {/* VIEW-ONLY FULL IMAGE PREVIEW MODAL */}
       <Modal animationType="fade" transparent visible={!!viewingImageUri} onRequestClose={() => setViewingImageUri(null)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.92)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ width: '100%', maxHeight: '85%', backgroundColor: '#0F172A', borderRadius: 16, overflow: 'hidden', padding: 16, borderWidth: 1, borderColor: '#334155' }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: '100%', maxHeight: '85%', backgroundColor: '#FFFFFF', borderRadius: 16, overflow: 'hidden', padding: 16, borderWidth: 1, borderColor: '#E2E8F0' }}>
             {viewingImageUri ? (
-              <Image source={{ uri: viewingImageUri }} style={{ width: '100%', height: 380, backgroundColor: '#020617', borderRadius: 8 }} resizeMode="contain" />
+              <Image source={{ uri: viewingImageUri }} style={{ width: '100%', height: 380, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0' }} resizeMode="contain" />
             ) : null}
             <TouchableOpacity
-              style={{ backgroundColor: '#EF4444', paddingVertical: 12, borderRadius: 10, marginTop: 16, alignItems: 'center' }}
+              style={{ backgroundColor: '#2563EB', paddingVertical: 12, borderRadius: 10, marginTop: 14, alignItems: 'center' }}
               onPress={() => setViewingImageUri(null)}
             >
-              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>Close</Text>
+              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 15 }}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 

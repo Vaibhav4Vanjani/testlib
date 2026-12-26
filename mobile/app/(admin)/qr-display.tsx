@@ -1,32 +1,32 @@
 import * as React from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity, ScrollView, Dimensions } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import QRCode from 'react-native-qrcode-svg';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 export default function AdminQRDisplayScreen() {
   const { data: qrData, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['admin-qr-code'],
     queryFn: async () => {
       const res = await apiRequest('/admin/qr-code');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to generate QR');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
     refetchInterval: 12 * 60 * 60 * 1000, // Auto refresh every 12 hours (Valid for 1 Day)
   });
 
   const qrStringPayload = qrData ? JSON.stringify(qrData) : '';
+  const qrSize = Math.max(170, Math.min(230, Dimensions.get('window').width - 120));
 
   return (
     <View style={styles.container}>
-      <HamburgerMenu title="Desk Attendance QR" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
+      <HamburgerMenu title={qrData?.libraryName ? `${qrData.libraryName} QR` : 'Desk Attendance QR'} role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>
-          {qrData?.libraryName ? `${qrData.libraryName} — Attendance QR` : 'Daily Attendance Desk QR Code'}
-        </Text>
         <Text style={styles.subtitle}>
           Students scan this QR code using their NextLib Mobile App for Check-In & Check-Out
         </Text>
@@ -35,22 +35,18 @@ export default function AdminQRDisplayScreen() {
           {isLoading || isRefetching ? (
             <ActivityIndicator size="large" color="#2563EB" style={{ padding: 60 }} />
           ) : isError ? (
-            <View style={{ alignItems: 'center', padding: 24 }}>
-              <Text style={styles.errorText}>
-                ⚠️ {(error as Error)?.message || 'Failed to load QR code'}
-              </Text>
-              <TouchableOpacity
-                style={[styles.refreshBtn, { marginTop: 10 }]}
-                onPress={() => refetch()}
-              >
-                <Text style={styles.refreshBtnText}>Retry</Text>
-              </TouchableOpacity>
+            <View style={{ width: '100%', padding: 12 }}>
+              <ErrorStateCard
+                title="Unable to Load QR Code"
+                message={getFriendlyErrorMessage(error, 'load')}
+                onRetry={() => { refetch(); }}
+              />
             </View>
           ) : qrStringPayload ? (
             <View style={styles.qrWrapper}>
               <QRCode
                 value={qrStringPayload}
-                size={240}
+                size={qrSize}
                 color="#0F172A"
                 backgroundColor="#FFFFFF"
               />

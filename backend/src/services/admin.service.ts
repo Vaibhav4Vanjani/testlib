@@ -13,6 +13,11 @@ import { UserRole } from '../constants/roles';
 import { PaymentMethod, PaymentType } from '../constants/statusEnums';
 import { SeatStatus, LockerStatus, PaymentStatus, AttendanceStatus, MembershipStatus } from '../constants/statusEnums';
 import { QRService } from './qr.service';
+import {
+  computeSlotFeeComponents,
+  allocateNetRevenue,
+  resolvePaymentRevenueBreakdown,
+} from '../utils/revenueBreakdown';
 
 export class AdminService {
   static async getDashboardMetrics(libraryId: string): Promise<any> {
@@ -102,6 +107,7 @@ export class AdminService {
       const now = new Date();
       const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
       andConditions.push({
+        membershipStatus: { $ne: 'INACTIVE' },
         $or: [
           { membershipStatus: 'EXPIRED' },
           { toDate: { $ne: null, $lt: startOfToday } },
@@ -165,7 +171,10 @@ export class AdminService {
     const { storageService } = require('../config/storage');
 
     if (studentIds.length > 0) {
-      const allPayments = await Payment.find({ studentId: { $in: studentIds } }).sort({ createdAt: -1 }).lean();
+      const allPayments = await Payment.find({ studentId: { $in: studentIds } })
+        .select('_id studentId amount paymentMethod paymentType status utrNumber months hours fromTime toTime adminNotes rejectionReason proofImage proofUrl createdAt')
+        .sort({ createdAt: -1 })
+        .lean();
       allPayments.forEach((p: any) => {
         const sId = p.studentId.toString();
         if (!paymentsHistoryMap[sId]) paymentsHistoryMap[sId] = [];
@@ -617,16 +626,25 @@ export class AdminService {
 
     let payment = null;
     if (recordPayment !== false && pricing.subtotal > 0) {
+      const hasSeatAssigned = !!profile.currentSeatId;
+      const hasLockerAssigned = !!profile.currentLockerId;
       payment = await Payment.create({
         libraryId,
         studentId: profile._id,
         amount: pricing.subtotal,
         paymentMethod: PaymentMethod.CASH,
-        paymentType: PaymentType.COMBINED,
+        paymentType: hasSeatAssigned || hasLockerAssigned ? PaymentType.COMBINED : PaymentType.FEES,
         status: PaymentStatus.APPROVED,
+        hours: slotHours,
         months: totalMonthFactor > 0 ? Number(totalMonthFactor.toFixed(2)) : 1,
         fromTime,
         toTime,
+        hasSeat: hasSeatAssigned,
+        hasLocker: hasLockerAssigned,
+        libraryFee: pricing.libraryCharge,
+        seatFee: pricing.seatCharge,
+        lockerFee: pricing.lockerCharge,
+        discountAmount: 0,
         targetSeatId: profile.currentSeatId || undefined,
         targetLockerId: profile.currentLockerId || undefined,
         idempotencyKey: `extension_${profile._id}_${Date.now()}`,
@@ -1737,49 +1755,15 @@ export class AdminService {
     customSeatPrice?: number,
     customLockerPrice?: number
   ) {
-    const DEFAULT_LIBRARY_RATES = [400, 400, 400, 400, 800, 800, 800, 800, 1200, 1200, 1200, 1200];
-    const DEFAULT_SEAT_RATES = [200, 200, 200, 200, 350, 350, 350, 350, 500, 500, 500, 500];
-    const DEFAULT_LOCKER_RATES = [100, 100, 100, 100, 150, 150, 150, 150, 200, 200, 200, 200];
-
-    const effHours = Math.max(1, Math.min(12, hours));
-    const idx = effHours - 1;
-
-    const libRates = Array.isArray(paymentMaster?.libraryHourlyRates) && paymentMaster.libraryHourlyRates.length === 12
-      ? paymentMaster.libraryHourlyRates
-      : DEFAULT_LIBRARY_RATES;
-    const libMonthlyRate = libRates[idx] ?? (paymentMaster?.monthlyFee || 1200);
-
-    let seatMonthlyRate = 0;
-    if (hasSeat && paymentMaster?.featureFlags?.enableReservedSeats !== false) {
-      const seatRates = Array.isArray(paymentMaster?.seatHourlyRates) && paymentMaster.seatHourlyRates.length === 12
-        ? paymentMaster.seatHourlyRates
-        : DEFAULT_SEAT_RATES;
-      seatMonthlyRate = (customSeatPrice !== undefined && customSeatPrice !== null)
-        ? customSeatPrice
-        : (seatRates[idx] ?? (paymentMaster?.seatMonthlyFee || 500));
-    }
-
-    let lockerMonthlyRate = 0;
-    if (hasLocker && paymentMaster?.featureFlags?.enableLockers !== false) {
-      const lockerRates = Array.isArray(paymentMaster?.lockerHourlyRates) && paymentMaster.lockerHourlyRates.length === 12
-        ? paymentMaster.lockerHourlyRates
-        : DEFAULT_LOCKER_RATES;
-      lockerMonthlyRate = (customLockerPrice !== undefined && customLockerPrice !== null)
-        ? customLockerPrice
-        : (lockerRates[idx] ?? (paymentMaster?.lockerMonthlyFee || 200));
-    }
-
-    const libraryCharge = Math.round(libMonthlyRate * months);
-    const seatCharge = Math.round(seatMonthlyRate * months);
-    const lockerCharge = Math.round(lockerMonthlyRate * months);
-    const subtotal = libraryCharge + seatCharge + lockerCharge;
-
-    return {
-      libraryCharge,
-      seatCharge,
-      lockerCharge,
-      subtotal,
-    };
+    return computeSlotFeeComponents(
+      paymentMaster,
+      hours,
+      months,
+      hasSeat,
+      hasLocker,
+      customSeatPrice,
+      customLockerPrice
+    );
   }
 
   static async checkTimeSlotCapacity(
@@ -2161,16 +2145,18 @@ export class AdminService {
 
     // 3. Compute price using Payment Master hourly slab
     const master = await AdminService.getPaymentMaster(libraryId);
-    const { subtotal } = AdminService.calculateTimeSlotFee(
+    const feeBreakdown = AdminService.calculateTimeSlotFee(
       master,
       calculatedHours,
       exactMonthFactor,
       !!effectiveSeatId,
-      !!effectiveLockerId
+      !!effectiveLockerId,
+      targetSeat?.priceMonthly,
+      targetLocker?.priceMonthly
     );
-    const calculatedTotal = subtotal;
+    const calculatedTotal = feeBreakdown.subtotal;
 
-    let finalAmount = payload.totalAmount || (payload as any).totalFee;
+    let finalAmount = payload.totalAmount ?? (payload as any).totalFee;
     if (finalAmount === undefined || finalAmount === null || isNaN(Number(finalAmount))) {
       finalAmount = Math.max(0, calculatedTotal - referralDiscount);
     }
@@ -2338,21 +2324,35 @@ export class AdminService {
     }
 
     // 8. Create approved Payment record
+    // Enrollment always includes library membership; tag COMBINED when seat or locker is also attached.
     const pMethod = payload.paymentMethod || PaymentMethod.CASH;
-    let pType = PaymentType.FEES;
-    if (effectiveSeatId && effectiveLockerId) pType = PaymentType.COMBINED;
-    else if (effectiveSeatId) pType = PaymentType.SEAT;
-    else if (effectiveLockerId) pType = PaymentType.LOCKER;
+    const pType = effectiveSeatId || effectiveLockerId ? PaymentType.COMBINED : PaymentType.FEES;
+
+    const netPaidAmount = Math.max(0, Number(finalAmount) || 0);
+    const categorizedFees = allocateNetRevenue(
+      netPaidAmount,
+      feeBreakdown.libraryCharge,
+      effectiveSeatId ? feeBreakdown.seatCharge : 0,
+      effectiveLockerId ? feeBreakdown.lockerCharge : 0,
+      'membership'
+    );
+    const appliedDiscount = Math.max(0, Math.round(feeBreakdown.subtotal - netPaidAmount));
 
     const payment = await Payment.create({
       libraryId,
       studentId: profile._id,
       paymentType: pType,
       paymentMethod: pMethod,
-      amount: Number(finalAmount),
+      amount: netPaidAmount,
       status: PaymentStatus.APPROVED,
-      targetSeatId: payload.seatId as any,
-      targetLockerId: payload.lockerId as any,
+      targetSeatId: effectiveSeatId as any,
+      targetLockerId: effectiveLockerId as any,
+      hasSeat: !!effectiveSeatId,
+      hasLocker: !!effectiveLockerId,
+      libraryFee: categorizedFees.membershipRevenue,
+      seatFee: categorizedFees.seatRevenue,
+      lockerFee: categorizedFees.lockerRevenue,
+      discountAmount: appliedDiscount,
       hours: calculatedHours,
       months: storedMonths,
       fromTime,
@@ -2428,39 +2428,8 @@ export class AdminService {
 
       const dateKey = p.createdAt ? new Date(p.createdAt).toISOString().split('T')[0] : 'N/A';
 
-      let mRev = 0;
-      let sRev = 0;
-      let lRev = 0;
-
-      if (p.paymentType === 'FEES') {
-        mRev = amt;
-      } else if (p.paymentType === 'SEAT') {
-        sRev = amt;
-      } else if (p.paymentType === 'LOCKER') {
-        lRev = amt;
-      } else {
-        const months = Math.max(1, p.months || 1);
-        const hasSeat = !!(p.targetSeatId || p.hasSeat);
-        const hasLocker = !!(p.targetLockerId || p.hasLocker);
-
-        const seatRate = (p.targetSeatId as any)?.priceMonthly || paymentMaster?.seatMonthlyRate || 500;
-        const lockerRate = (p.targetLockerId as any)?.priceMonthly || paymentMaster?.lockerMonthlyRate || 200;
-
-        const calcSeat = hasSeat ? Math.round(seatRate * months) : 0;
-        const calcLocker = hasLocker ? Math.round(lockerRate * months) : 0;
-
-        if (!hasSeat && !hasLocker) {
-          mRev = amt;
-        } else if (calcSeat + calcLocker >= amt) {
-          sRev = hasSeat ? Math.round(amt * (calcSeat / (calcSeat + calcLocker || 1))) : 0;
-          lRev = amt - sRev;
-          mRev = 0;
-        } else {
-          sRev = calcSeat;
-          lRev = calcLocker;
-          mRev = Math.max(0, amt - sRev - lRev);
-        }
-      }
+      const { membershipRevenue: mRev, seatRevenue: sRev, lockerRevenue: lRev } =
+        resolvePaymentRevenueBreakdown(p, paymentMaster);
 
       membershipRevenue += mRev;
       seatRevenue += sRev;

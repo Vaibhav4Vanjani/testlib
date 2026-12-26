@@ -1,3 +1,12 @@
+/**
+ * Temporary visibility switches for mobile drawer sections.
+ * Toggle back to `false` to re-enable hidden sections without changing routes or backend APIs.
+ */
+export const MOBILE_DRAWER_VISIBILITY = {
+  hideOperationsAndAlerts: true,
+  hideAppServicePayment: true,
+} as const;
+
 export const LOCAL_ADMIN_MENU = [
   { label: 'Dashboard', route: '/(admin)/dashboard', icon: '📊', category: 'Overview' },
   { label: 'Search Students', route: '/(admin)/students', icon: '👥', category: 'Student Management' },

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,12 +11,14 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 const DEFAULT_LIBRARY_RATES = ['400', '400', '400', '400', '800', '800', '800', '800', '1200', '1200', '1200', '1200'];
 const DEFAULT_SEAT_RATES = ['200', '200', '200', '200', '350', '350', '350', '350', '500', '500', '500', '500'];
@@ -24,6 +26,7 @@ const DEFAULT_LOCKER_RATES = ['100', '100', '100', '100', '150', '150', '150', '
 
 export default function PaymentMasterScreen() {
   const queryClient = useQueryClient();
+  const insets = useSafeAreaInsets();
 
   // 1-12 Hour Rates State arrays (strings for inputs)
   const [libraryHourlyRates, setLibraryHourlyRates] = useState<string[]>(DEFAULT_LIBRARY_RATES);
@@ -37,20 +40,8 @@ export default function PaymentMasterScreen() {
   // Tab Selection for Hour-by-Hour Configuration
   const [activeCategory, setActiveCategory] = useState<'LIBRARY' | 'SEAT' | 'LOCKER'>('LIBRARY');
 
-  // Quick Range Presets State
-  const [range1to4Library, setRange1to4Library] = useState('400');
-  const [range5to8Library, setRange5to8Library] = useState('800');
-  const [range9to12Library, setRange9to12Library] = useState('1200');
-
-  const [range1to4Seat, setRange1to4Seat] = useState('200');
-  const [range5to8Seat, setRange5to8Seat] = useState('350');
-  const [range9to12Seat, setRange9to12Seat] = useState('500');
-
-  const [range1to4Locker, setRange1to4Locker] = useState('100');
-  const [range5to8Locker, setRange5to8Locker] = useState('150');
-  const [range9to12Locker, setRange9to12Locker] = useState('200');
-
   const [submitting, setSubmitting] = useState(false);
+  const hasUnsavedEditsRef = useRef(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['payment-master'],
@@ -82,24 +73,15 @@ export default function PaymentMasterScreen() {
   }, [enableSeats, enableLockers, activeCategory]);
 
   useEffect(() => {
-    if (data) {
+    if (data && !hasUnsavedEditsRef.current) {
       if (Array.isArray(data.libraryHourlyRates) && data.libraryHourlyRates.length === 12) {
         setLibraryHourlyRates(data.libraryHourlyRates.map(String));
-        setRange1to4Library(String(data.libraryHourlyRates[0] || '400'));
-        setRange5to8Library(String(data.libraryHourlyRates[4] || '800'));
-        setRange9to12Library(String(data.libraryHourlyRates[8] || '1200'));
       }
       if (Array.isArray(data.seatHourlyRates) && data.seatHourlyRates.length === 12) {
         setSeatHourlyRates(data.seatHourlyRates.map(String));
-        setRange1to4Seat(String(data.seatHourlyRates[0] || '200'));
-        setRange5to8Seat(String(data.seatHourlyRates[4] || '350'));
-        setRange9to12Seat(String(data.seatHourlyRates[8] || '500'));
       }
       if (Array.isArray(data.lockerHourlyRates) && data.lockerHourlyRates.length === 12) {
         setLockerHourlyRates(data.lockerHourlyRates.map(String));
-        setRange1to4Locker(String(data.lockerHourlyRates[0] || '100'));
-        setRange5to8Locker(String(data.lockerHourlyRates[4] || '150'));
-        setRange9to12Locker(String(data.lockerHourlyRates[8] || '200'));
       }
       setAnnualFee((data.annualFee || data.yearlyFee)?.toString() || '12000');
       setReferralReward((data.referralRewardAmount ?? 100)?.toString());
@@ -108,6 +90,7 @@ export default function PaymentMasterScreen() {
   }, [data]);
 
   const handleUpdateHourRate = (category: 'LIBRARY' | 'SEAT' | 'LOCKER', hourIndex: number, val: string) => {
+    hasUnsavedEditsRef.current = true;
     if (category === 'LIBRARY') {
       const copy = [...libraryHourlyRates];
       copy[hourIndex] = val;
@@ -121,33 +104,6 @@ export default function PaymentMasterScreen() {
       copy[hourIndex] = val;
       setLockerHourlyRates(copy);
     }
-  };
-
-  const applyRangeSlabs = () => {
-    // Fill Library
-    const libCopy = [...libraryHourlyRates];
-    for (let i = 0; i < 4; i++) libCopy[i] = range1to4Library;
-    for (let i = 4; i < 8; i++) libCopy[i] = range5to8Library;
-    for (let i = 8; i < 12; i++) libCopy[i] = range9to12Library;
-    setLibraryHourlyRates(libCopy);
-
-    if (enableSeats) {
-      const seatCopy = [...seatHourlyRates];
-      for (let i = 0; i < 4; i++) seatCopy[i] = range1to4Seat;
-      for (let i = 4; i < 8; i++) seatCopy[i] = range5to8Seat;
-      for (let i = 8; i < 12; i++) seatCopy[i] = range9to12Seat;
-      setSeatHourlyRates(seatCopy);
-    }
-
-    if (enableLockers) {
-      const lockerCopy = [...lockerHourlyRates];
-      for (let i = 0; i < 4; i++) lockerCopy[i] = range1to4Locker;
-      for (let i = 4; i < 8; i++) lockerCopy[i] = range5to8Locker;
-      for (let i = 8; i < 12; i++) lockerCopy[i] = range9to12Locker;
-      setLockerHourlyRates(lockerCopy);
-    }
-
-    Alert.alert('Range Slabs Applied ✨', '1–12 hour rates populated successfully based on your range configurations.');
   };
 
   const handleSave = async () => {
@@ -174,6 +130,7 @@ export default function PaymentMasterScreen() {
       const res = await apiRequest('/admin/payment-master', 'PUT', payload);
 
       if (res.success) {
+        hasUnsavedEditsRef.current = false;
         Alert.alert('Payment Master Saved ✅', 'Hour-based monthly pricing rules saved successfully.');
         queryClient.invalidateQueries({ queryKey: ['payment-master'] });
         queryClient.invalidateQueries({ queryKey: ['payment-plans'] });
@@ -200,12 +157,12 @@ export default function PaymentMasterScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Payment & Pricing Master" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Pricing Master</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request failed or timed out.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Pricing Master"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -215,93 +172,21 @@ export default function PaymentMasterScreen() {
     activeCategory === 'LIBRARY' ? libraryHourlyRates : activeCategory === 'SEAT' ? seatHourlyRates : lockerHourlyRates;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.container}>
       <HamburgerMenu title="Payment & Pricing Master" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}
       >
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Text style={styles.headerTitle}>Payment & Pricing Master</Text>
-          <Text style={styles.subTitle}>
-            Define monthly plan amounts based on 1–12 hours/day study duration for Main Library{enableSeats ? ', Reserved Seats' : ''}{enableLockers ? ', and Reserved Lockers' : ''}.
-          </Text>
-
-          {/* QUICK RANGE SLABS CONFIGURATOR */}
-          <View style={styles.card}>
-            <Text style={styles.sectionHeader}>⚡ Quick Range Slabs Configurator</Text>
-            <Text style={styles.cardDesc}>Set monthly amounts for hour ranges and apply to 1–12 hrs/day arrays in one click.</Text>
-
-            {/* Range 1-4 hrs */}
-            <Text style={styles.rangeGroupLabel}>1–4 Hours / Day Range</Text>
-            <View style={styles.rangeRow}>
-              <View style={styles.flex1}>
-                <Text style={styles.miniLabel}>Library (₹/mo)</Text>
-                <TextInput style={styles.miniInput} keyboardType="numeric" value={range1to4Library} onChangeText={setRange1to4Library} />
-              </View>
-              {enableSeats && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Seat (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range1to4Seat} onChangeText={setRange1to4Seat} />
-                </View>
-              )}
-              {enableLockers && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Locker (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range1to4Locker} onChangeText={setRange1to4Locker} />
-                </View>
-              )}
-            </View>
-
-            {/* Range 5-8 hrs */}
-            <Text style={styles.rangeGroupLabel}>5–8 Hours / Day Range</Text>
-            <View style={styles.rangeRow}>
-              <View style={styles.flex1}>
-                <Text style={styles.miniLabel}>Library (₹/mo)</Text>
-                <TextInput style={styles.miniInput} keyboardType="numeric" value={range5to8Library} onChangeText={setRange5to8Library} />
-              </View>
-              {enableSeats && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Seat (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range5to8Seat} onChangeText={setRange5to8Seat} />
-                </View>
-              )}
-              {enableLockers && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Locker (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range5to8Locker} onChangeText={setRange5to8Locker} />
-                </View>
-              )}
-            </View>
-
-            {/* Range 9-12 hrs */}
-            <Text style={styles.rangeGroupLabel}>9–12+ Hours / Day Range (12-hr Rate)</Text>
-            <View style={styles.rangeRow}>
-              <View style={styles.flex1}>
-                <Text style={styles.miniLabel}>Library (₹/mo)</Text>
-                <TextInput style={styles.miniInput} keyboardType="numeric" value={range9to12Library} onChangeText={setRange9to12Library} />
-              </View>
-              {enableSeats && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Seat (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range9to12Seat} onChangeText={setRange9to12Seat} />
-                </View>
-              )}
-              {enableLockers && (
-                <View style={styles.flex1}>
-                  <Text style={styles.miniLabel}>Locker (₹/mo)</Text>
-                  <TextInput style={styles.miniInput} keyboardType="numeric" value={range9to12Locker} onChangeText={setRange9to12Locker} />
-                </View>
-              )}
-            </View>
-
-            <TouchableOpacity style={styles.applyPresetsBtn} onPress={applyRangeSlabs}>
-              <Text style={styles.applyPresetsText}>Apply Range Presets to 1–12 Hr Rates</Text>
-            </TouchableOpacity>
-          </View>
-
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.content, { paddingBottom: 24 }]}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
+        >
           {/* INDIVIDUAL HOUR-BY-HOUR CONFIGURATION CARD */}
           <View style={styles.card}>
             <Text style={styles.sectionHeader}>⏱️ Detailed 1–12 Hours Configurator</Text>
@@ -360,45 +245,24 @@ export default function PaymentMasterScreen() {
               })}
             </View>
           </View>
-
-          {/* MISC FEES */}
-          <View style={styles.card}>
-            <Text style={styles.sectionHeader}>🎁 Miscellaneous Fees</Text>
-
-            <Text style={styles.label}>Annual Membership Fee (₹)</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="numeric"
-              value={annualFee}
-              onChangeText={setAnnualFee}
-              placeholder="e.g. 12000"
-            />
-
-            <Text style={styles.label}>Referral Reward Discount (₹)</Text>
-            <TextInput
-              style={styles.input}
-              keyboardType="numeric"
-              value={referralReward}
-              onChangeText={setReferralReward}
-              placeholder="e.g. 100"
-            />
-
-            <Text style={styles.label}>Official Library UPI ID (For QR Payments)</Text>
-            <TextInput
-              style={styles.input}
-              autoCapitalize="none"
-              value={upiId}
-              onChangeText={setUpiId}
-              placeholder="e.g. library@upi"
-            />
-          </View>
-
-          <TouchableOpacity style={[styles.saveBtn, submitting && styles.btnDisabled]} onPress={handleSave} disabled={submitting}>
-            {submitting ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveText}>Save Payment Master Configuration</Text>}
-          </TouchableOpacity>
         </ScrollView>
+
+        <View style={[styles.stickyFooter, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+          <TouchableOpacity
+            style={[styles.saveBtn, submitting && styles.btnDisabled]}
+            onPress={handleSave}
+            disabled={submitting}
+            activeOpacity={0.85}
+          >
+            {submitting ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.saveText}>Save Payment Master Configuration</Text>
+            )}
+          </TouchableOpacity>
+        </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -461,7 +325,7 @@ const styles = StyleSheet.create({
   tabTextActive: { color: '#2563EB', fontWeight: '800' },
   categoryNote: { fontSize: 12, color: '#64748B', fontStyle: 'italic', marginBottom: 12 },
   hoursGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  hourGridItem: { width: '31%', backgroundColor: '#F8FAFC', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' },
+  hourGridItem: { flexBasis: '30%', flexGrow: 1, minWidth: 90, backgroundColor: '#F8FAFC', padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#E2E8F0' },
   hourLabel: { fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 4 },
   hourInput: {
     backgroundColor: '#FFFFFF',
@@ -486,7 +350,19 @@ const styles = StyleSheet.create({
     borderColor: '#CBD5E1',
     marginBottom: 4,
   },
-  saveBtn: { backgroundColor: '#2563EB', borderRadius: 12, paddingVertical: 16, alignItems: 'center', marginBottom: 30 },
+  stickyFooter: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  saveBtn: { backgroundColor: '#2563EB', borderRadius: 12, paddingVertical: 15, alignItems: 'center' },
   btnDisabled: { opacity: 0.6 },
   saveText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
 });

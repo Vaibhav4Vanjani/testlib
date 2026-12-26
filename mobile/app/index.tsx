@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../src/store/authStore';
 import { getAccessToken, getRefreshToken } from '../src/utils/secureStore';
@@ -58,7 +58,9 @@ export default function IndexScreen() {
 
   return (
     <View style={styles.container}>
-      <ActivityIndicator size="large" color="#6366F1" />
+      <Text style={styles.brand}>NextLib</Text>
+      <Text style={styles.tagline}>Study Centre ERP</Text>
+      <ActivityIndicator size="large" color="#2563EB" style={styles.spinner} />
     </View>
   );
 }
@@ -66,8 +68,24 @@ export default function IndexScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F8FAFC',
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
+  },
+  brand: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.5,
+  },
+  tagline: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 4,
+  },
+  spinner: {
+    marginTop: 20,
   },
 });

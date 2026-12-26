@@ -7,6 +7,7 @@ import { PaymentType, PaymentMethod, PaymentStatus, MembershipStatus } from '../
 import { NotFoundError, ValidationError, ConflictError, AuthorizationError } from '../utils/customErrors';
 import { CryptoUtils } from '../utils/crypto';
 import { logger } from '../config/logger';
+import { computeSlotFeeComponents, allocateNetRevenue } from '../utils/revenueBreakdown';
 
 export class PaymentService {
   static async getPaymentPlans(libraryId: string) {
@@ -88,6 +89,56 @@ export class PaymentService {
     const cleanSeatId = targetSeatId && mongoose.Types.ObjectId.isValid(targetSeatId) && !targetSeatId.startsWith('fallback-') ? targetSeatId : undefined;
     const cleanLockerId = targetLockerId && mongoose.Types.ObjectId.isValid(targetLockerId) && !targetLockerId.startsWith('fallback-') ? targetLockerId : undefined;
 
+    const effHours = hours || computedHours;
+    const effMonths = months || 1;
+    const effHasSeat = !!hasSeat || !!cleanSeatId;
+    const effHasLocker = !!hasLocker || !!cleanLockerId;
+
+    const paymentMaster = await AdminService.getPaymentMaster(libraryId);
+    let customSeatPrice: number | undefined;
+    if (cleanSeatId) {
+      const { Seat } = await import('../models/seat.model');
+      const seatDoc = await Seat.findById(cleanSeatId).select('priceMonthly').lean();
+      customSeatPrice = (seatDoc as any)?.priceMonthly;
+    }
+    let customLockerPrice: number | undefined;
+    if (cleanLockerId) {
+      const { Locker } = await import('../models/locker.model');
+      const lockerDoc = await Locker.findById(cleanLockerId).select('priceMonthly').lean();
+      customLockerPrice = (lockerDoc as any)?.priceMonthly;
+    }
+
+    let libraryFee = 0;
+    let seatFee = 0;
+    let lockerFee = 0;
+    if (paymentType === PaymentType.FEES) {
+      libraryFee = Math.max(0, Math.round(amount));
+    } else if (paymentType === PaymentType.SEAT) {
+      seatFee = Math.max(0, Math.round(amount));
+    } else if (paymentType === PaymentType.LOCKER) {
+      lockerFee = Math.max(0, Math.round(amount));
+    } else {
+      const expected = computeSlotFeeComponents(
+        paymentMaster,
+        effHours,
+        effMonths,
+        effHasSeat,
+        effHasLocker,
+        customSeatPrice,
+        customLockerPrice
+      );
+      const allocated = allocateNetRevenue(
+        amount,
+        expected.libraryCharge,
+        effHasSeat ? expected.seatCharge : 0,
+        effHasLocker ? expected.lockerCharge : 0,
+        'membership'
+      );
+      libraryFee = allocated.membershipRevenue;
+      seatFee = allocated.seatRevenue;
+      lockerFee = allocated.lockerRevenue;
+    }
+
     const payment = await Payment.create({
       libraryId,
       studentId: studentProfileId,
@@ -98,12 +149,16 @@ export class PaymentService {
       utrNumber,
       targetSeatId: cleanSeatId,
       targetLockerId: cleanLockerId,
-      hours: hours || computedHours,
-      months: months || 1,
+      hours: effHours,
+      months: effMonths,
       fromTime: reqFromTime,
       toTime: reqToTime,
-      hasSeat: !!hasSeat || !!targetSeatId,
-      hasLocker: !!hasLocker || !!targetLockerId,
+      hasSeat: effHasSeat,
+      hasLocker: effHasLocker,
+      libraryFee,
+      seatFee,
+      lockerFee,
+      discountAmount: 0,
       proofObjectKey,
       idempotencyKey,
     });

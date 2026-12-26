@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -21,6 +21,9 @@ import { sortItemsNaturally } from '../../src/utils/sorting';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { useDebounce } from '../../src/hooks/useDebounce';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 const parseItemPrefixAndNum = (numStr: string) => {
   const str = (numStr || '').trim();
@@ -184,45 +187,115 @@ export default function LockerMasterScreen() {
   const [showFilterToModal, setShowFilterToModal] = useState(false);
 
   // Fetch Locker Master
-  const { data, isLoading, isError, error, refetch } = useQuery({
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['locker-master-list', selectedFloorFilter],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params: string[] = [];
       if (selectedFloorFilter) params.push(`floor=${selectedFloorFilter}`);
       const qStr = params.length > 0 ? `?${params.join('&')}` : '';
-      const res = await apiRequest(`/admin/locker-master${qStr}`);
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch Locker Master');
+      const res = await apiRequest(`/admin/locker-master${qStr}`, { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
-    placeholderData: (previousData) => previousData,
+    staleTime: 20 * 1000,
     retry: 1,
   });
 
   // Fetch Active Students for Library
   const { data: activeStudents, isLoading: loadingStudents } = useQuery({
     queryKey: ['active-students-list'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/students?status=ACTIVE&limit=200');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/students?status=ACTIVE&limit=200', { signal });
       return res.data?.students || [];
     },
+    staleTime: 60 * 1000,
     retry: 1,
   });
 
   // Fetch Payment Master (for featureFlags & active pricing)
   const { data: paymentMasterData } = useQuery({
     queryKey: ['payment-master'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/payment-master');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/payment-master', { signal });
       return res.data || null;
     },
+    staleTime: 60 * 1000,
   });
 
-  const lockers = data?.lockers || [];
-  const floorsMap: Record<number, any[]> = data?.floorsMap || {};
-  const apiFloorNumbers: number[] = data?.floorNumbers || [];
+  const lockers = Array.isArray(data?.lockers) ? data.lockers : [];
+  const floorsMap: Record<number, any[]> = (data?.floorsMap && typeof data.floorsMap === 'object') ? data.floorsMap : {};
+  const apiFloorNumbers: number[] = Array.isArray(data?.floorNumbers) ? data.floorNumbers : [];
   const rawFloorNumbers = Object.keys(floorsMap).map((f) => parseInt(f, 10)).filter((n) => !isNaN(n)).sort((a, b) => a - b);
   const combinedFloors = Array.from(new Set([...apiFloorNumbers, ...rawFloorNumbers])).sort((a, b) => a - b);
   const floorNumbers = combinedFloors.length > 0 ? combinedFloors : [1];
+
+  const isLockerOccupiedInTimeSlot = (locker: any, fTime: string, tTime: string) => {
+    if (!locker) return false;
+    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
+      ? locker.assignedReservations
+      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+
+    return activeList.some((r: any) => {
+      const f1 = parseTimeToHourNum(r.fromTime || '06:00');
+      const t1 = parseTimeToHourNum(r.toTime || '23:00');
+      const f2 = parseTimeToHourNum(fTime);
+      const t2 = parseTimeToHourNum(tTime);
+      const effT1 = t1 > f1 ? t1 : 24;
+      const effT2 = t2 > f2 ? t2 : 24;
+      return f1 < effT2 && effT1 > f2;
+    });
+  };
+
+  const isLockerAssignedToStudent = (locker: any, searchStr: string) => {
+    if (!locker || !searchStr.trim()) return false;
+    const sTerm = searchStr.trim().toLowerCase();
+    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
+      ? locker.assignedReservations
+      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+
+    return activeList.some((r: any) => {
+      const uName = (r.studentId?.userId?.fullName || '').toLowerCase();
+      const uPhone = (r.studentId?.userId?.phone || '').toLowerCase();
+      return uName.includes(sTerm) || uPhone.includes(sTerm);
+    });
+  };
+
+  const isLockerOccupiedInTimeSlotOrOverall = useCallback((locker: any) => {
+    if (!locker) return false;
+    if (filterFromTime !== 'ALL' && filterToTime !== 'ALL') {
+      return isLockerOccupiedInTimeSlot(locker, filterFromTime, filterToTime);
+    }
+    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
+      ? locker.assignedReservations
+      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+    return locker.status === 'OCCUPIED' || locker.status === 'RESERVED' || activeList.length > 0;
+  }, [filterFromTime, filterToTime]);
+
+  const filteredLockers = useMemo(() => {
+    const queryStr = debouncedFilterSearchStudent.trim();
+    return sortItemsNaturally(
+      lockers.filter((l: any) => {
+        if (!l) return false;
+        if (l.floor !== selectedFloorFilter) return false;
+        if (queryStr && !isLockerAssignedToStudent(l, queryStr)) return false;
+        return true;
+      }),
+      'lockerNumber'
+    );
+  }, [lockers, selectedFloorFilter, debouncedFilterSearchStudent]);
+
+  const { totalLockersCount, occupiedLockersCount, availableLockersCount } = useMemo(() => {
+    const total = filteredLockers.length;
+    const occupied = filteredLockers.filter(isLockerOccupiedInTimeSlotOrOverall).length;
+    return {
+      totalLockersCount: total,
+      occupiedLockersCount: occupied,
+      availableLockersCount: total - occupied,
+    };
+  }, [filteredLockers, isLockerOccupiedInTimeSlotOrOverall]);
 
   if (isLoading && !data) {
     return (
@@ -237,12 +310,12 @@ export default function LockerMasterScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Locker Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Locker Layout</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request timed out or failed.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Locker Layout"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -287,6 +360,7 @@ export default function LockerMasterScreen() {
                 setActionMenuVisible(false);
                 setSelectedLocker(null);
                 queryClient.invalidateQueries({ queryKey: ['locker-master-list'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
               } else {
                 Alert.alert('Error', res.error?.message || 'Failed to delete locker');
               }
@@ -449,6 +523,7 @@ export default function LockerMasterScreen() {
                 Alert.alert('Locker Released', `Locker ${selectedLocker.lockerNumber} reservation released.`);
                 setActionMenuVisible(false);
                 queryClient.invalidateQueries({ queryKey: ['locker-master-list'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
               } else {
                 Alert.alert('Error', res.error?.message || 'Failed to release locker.');
               }
@@ -518,100 +593,14 @@ export default function LockerMasterScreen() {
     }
   };
 
-  if (isLoading && !data) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#2563EB" />
-        <Text style={styles.loadingText}>Loading Locker Layout & Master...</Text>
-      </View>
-    );
-  }
-
-  if (isError) {
-    return (
-      <View style={styles.container}>
-        <HamburgerMenu title="Locker Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Locker Layout</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request timed out or failed.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => (refetch as any)()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
-  const isLockerOccupiedInTimeSlot = (locker: any, fTime: string, tTime: string) => {
-    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
-      ? locker.assignedReservations
-      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-
-    return activeList.some((r: any) => {
-      const f1 = parseTimeToHourNum(r.fromTime || '06:00');
-      const t1 = parseTimeToHourNum(r.toTime || '23:00');
-      const f2 = parseTimeToHourNum(fTime);
-      const t2 = parseTimeToHourNum(tTime);
-      const effT1 = t1 > f1 ? t1 : 24;
-      const effT2 = t2 > f2 ? t2 : 24;
-      return f1 < effT2 && effT1 > f2;
-    });
-  };
-
-  const isLockerAssignedToStudent = (locker: any, searchStr: string) => {
-    if (!searchStr.trim()) return false;
-    const sTerm = searchStr.trim().toLowerCase();
-    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
-      ? locker.assignedReservations
-      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-
-    return activeList.some((r: any) => {
-      const uName = (r.studentId?.userId?.fullName || '').toLowerCase();
-      const uPhone = (r.studentId?.userId?.phone || '').toLowerCase();
-      return uName.includes(sTerm) || uPhone.includes(sTerm);
-    });
-  };
-
-  const isLockerOccupiedInTimeSlotOrOverall = (locker: any) => {
-    if (filterFromTime !== 'ALL' && filterToTime !== 'ALL') {
-      return isLockerOccupiedInTimeSlot(locker, filterFromTime, filterToTime);
-    }
-    const rawAssigned = locker.assignedReservations && locker.assignedReservations.length > 0
-      ? locker.assignedReservations
-      : locker.currentReservation?.studentId ? [locker.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-    return locker.status === 'OCCUPIED' || locker.status === 'RESERVED' || activeList.length > 0;
-  };
-
-  const filteredLockers = sortItemsNaturally(
-    lockers.filter((l: any) => {
-      if (l.floor !== selectedFloorFilter) return false;
-      if (filterSearchStudent.trim()) {
-        if (!isLockerAssignedToStudent(l, filterSearchStudent)) return false;
-      }
-      return true;
-    }),
-    'lockerNumber'
-  );
-
-  const totalLockersCount = filteredLockers.length;
-  const occupiedLockersCount = filteredLockers.filter(isLockerOccupiedInTimeSlotOrOverall).length;
-  const availableLockersCount = totalLockersCount - occupiedLockersCount;
-
   return (
     <View style={styles.container}>
       <HamburgerMenu title="Locker Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.headerTitle}>Locker Master Configurator</Text>
-            <Text style={styles.subTitle}>Click any locker to assign active student, change floor, or release</Text>
-          </View>
           <TouchableOpacity
-            style={styles.addBtn}
+            style={[styles.addBtn, { marginTop: 0 }]}
             onPress={() => {
               setFloor(String(selectedFloorFilter));
               setBulkModalVisible(true);
@@ -773,7 +762,14 @@ export default function LockerMasterScreen() {
         </View>
 
         {/* Floor-wise Locker Grid */}
-        {filteredLockers.length === 0 ? (
+        {isFetching ? (
+          <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color="#2563EB" />
+            <Text style={{ fontSize: 12, color: '#64748B', marginTop: 8, fontWeight: '600' }}>
+              Loading Floor {selectedFloorFilter} lockers...
+            </Text>
+          </View>
+        ) : filteredLockers.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>No lockers match the selected floor, time range, or search query.</Text>
             <TouchableOpacity style={styles.inlineAddBtn} onPress={() => setBulkModalVisible(true)}>
@@ -784,8 +780,8 @@ export default function LockerMasterScreen() {
           <View style={styles.grid}>
             {filteredLockers.map((locker: any) => {
               const isOccupied = isLockerOccupiedInTimeSlotOrOverall(locker);
-              const reservedUser = locker.currentReservation?.studentId?.userId?.fullName;
-              const isSearchedMatch = filterSearchStudent.trim() && isLockerAssignedToStudent(locker, filterSearchStudent);
+              const reservedUser = formatStudentDisplayName(locker.currentReservation?.studentId?.userId?.fullName, 'Reserved');
+              const isSearchedMatch = debouncedFilterSearchStudent.trim() && isLockerAssignedToStudent(locker, debouncedFilterSearchStudent);
               const isChecked = selectedLockerIds.includes(locker._id);
 
               return (
@@ -867,7 +863,7 @@ export default function LockerMasterScreen() {
                     <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>Assigned Active Student(s):</Text>
                     <ScrollView nestedScrollEnabled>
                       {activeList.map((res: any, idx: number) => {
-                        const stName = res.studentId?.userId?.fullName || 'Student';
+                        const stName = formatStudentDisplayName(res.studentId?.userId?.fullName);
                         const stPhone = res.studentId?.userId?.phone || '';
                         const stFrom = res.fromTime ? getTimeSlotLabel(res.fromTime) : '06:00 AM';
                         const stTo = res.toTime ? getTimeSlotLabel(res.toTime) : '11:00 PM';
@@ -982,8 +978,8 @@ export default function LockerMasterScreen() {
                             </View>
                           )}
                           <View style={{ flex: 1 }}>
-                            <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]}>
-                              {st.userId?.fullName || 'Student'}
+                            <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]} numberOfLines={1}>
+                              {formatStudentDisplayName(st.userId?.fullName)}
                             </Text>
                             <Text style={[styles.studentPickerPhone, isSelected && styles.studentPickerPhoneActive]}>
                               📞 {st.userId?.phone}
@@ -1131,7 +1127,7 @@ export default function LockerMasterScreen() {
                   placeholderTextColor="#64748B"
                 />
 
-                <Text style={styles.label}>Locker Number Prefix (Optional)</Text>
+                <Text style={styles.label}>Locker Number Prefix </Text>
                 <TextInput
                   style={styles.input}
                   value={bulkPrefix}
@@ -1140,7 +1136,7 @@ export default function LockerMasterScreen() {
                   placeholderTextColor="#64748B"
                 />
 
-                <Text style={styles.label}>Starting Number (Optional)</Text>
+                <Text style={styles.label}>Starting Number </Text>
                 <TextInput
                   style={styles.input}
                   keyboardType="numeric"
@@ -1319,7 +1315,7 @@ const styles = StyleSheet.create({
   pillText: { color: '#64748B', fontSize: 13, fontWeight: '700' },
   activePillText: { color: '#FFFFFF', fontWeight: '900' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  card: { width: '48%', backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  card: { flexBasis: '47%', flexGrow: 1, minWidth: 138, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   available: { borderColor: '#10B981' },
   occupied: { borderColor: '#F59E0B' },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
@@ -1362,7 +1358,7 @@ const styles = StyleSheet.create({
   studentPickerPhoneActive: { color: '#EFF6FF' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chipItem: { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#CBD5E1', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  chipItemActive: { backgroundColor: '#1E293B', borderColor: '#1E293B' },
+  chipItemActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
   chipItemText: { fontSize: 11, fontWeight: '600', color: '#334155' },
   chipItemTextActive: { color: '#FFFFFF', fontWeight: '800' },
   input: { backgroundColor: '#F8FAFC', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: '#0F172A', fontSize: 14, borderWidth: 1, borderColor: '#CBD5E1', marginBottom: 12 },

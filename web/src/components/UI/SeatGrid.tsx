@@ -26,6 +26,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   seats,
   selectedSeatId,
   onSelectSeat,
+  onRemoveSeat,
   showDetailsOnHover = true,
   loading = false,
 }) => {
@@ -152,12 +153,22 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
               <button
                 key={seat._id}
                 type="button"
-                onClick={() => isAvailable && onSelectSeat && onSelectSeat(seat)}
-                disabled={!isAvailable && !onSelectSeat}
+                onClick={() => {
+                  if (isSelected && onRemoveSeat) {
+                    onRemoveSeat();
+                    return;
+                  }
+                  if (isAvailable && onSelectSeat) {
+                    onSelectSeat(seat);
+                  }
+                }}
+                disabled={!isAvailable && !(isSelected && onRemoveSeat) && !onSelectSeat}
                 title={
-                  showDetailsOnHover
-                    ? `${seat.seatNumber} (${seat.status}) ${seat.assignedStudent?.fullName ? `- ${seat.assignedStudent.fullName}` : ''}`
-                    : seat.seatNumber
+                  isSelected && onRemoveSeat
+                    ? `${seat.seatNumber} (Selected - Click to remove)`
+                    : showDetailsOnHover
+                      ? `${seat.seatNumber} (${seat.status}) ${seat.assignedStudent?.fullName ? `- ${seat.assignedStudent.fullName}` : ''}`
+                      : seat.seatNumber
                 }
                 style={{
                   backgroundColor: bg,
@@ -168,7 +179,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
                   flexDirection: 'column',
                   alignItems: 'center',
                   gap: '4px',
-                  cursor: isAvailable || onSelectSeat ? 'pointer' : 'default',
+                  cursor: isAvailable || (isSelected && onRemoveSeat) || onSelectSeat ? 'pointer' : 'default',
                   transition: 'transform 0.15s ease',
                   opacity: isAvailable || isSelected ? 1 : 0.7,
                 }}

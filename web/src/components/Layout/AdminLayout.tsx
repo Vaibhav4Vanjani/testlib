@@ -202,7 +202,7 @@ export const AdminLayout: React.FC = () => {
           <div className="header-right-group">
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ECFDF5', padding: '4px 12px', borderRadius: '20px', border: '1px solid #A7F3D0', flexShrink: 0 }}>
               <span className="live-indicator-dot" />
-              <span className="header-role-badge-text" style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>Local Admin</span>
+              <span className="header-role-badge-text" style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>Admin</span>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

@@ -52,6 +52,35 @@ export function formatDisplayDate(dateStr?: string | Date): string {
   return `${d.getDate()} ${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
 }
 
+export function formatDateDDMMMYYYY(dateInput?: Date | string | null): string {
+  if (!dateInput) return '—';
+  if (typeof dateInput === 'string') {
+    const clean = dateInput.trim().split('T')[0];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      const parts = clean.split('-').map((p) => parseInt(p, 10));
+      const year = parts[0];
+      const monthIdx = parts[1] - 1;
+      const day = parts[2];
+      const testDate = new Date(year, monthIdx, day);
+      if (
+        MONTH_NAMES[monthIdx] &&
+        testDate.getFullYear() === year &&
+        testDate.getMonth() === monthIdx &&
+        testDate.getDate() === day
+      ) {
+        return `${String(day).padStart(2, '0')}-${MONTH_NAMES[monthIdx].slice(0, 3)}-${year}`;
+      }
+      return '—';
+    }
+  }
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (isNaN(d.getTime())) return '—';
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = MONTH_NAMES[d.getMonth()]?.slice(0, 3) || '';
+  const year = d.getFullYear();
+  return mon ? `${day}-${mon}-${year}` : '—';
+}
+
 export function addMonths(dateInput: Date | string, months: number): Date {
   let year: number;
   let month: number;

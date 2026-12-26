@@ -17,7 +17,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
-import { formatDate, formatDateDMY } from '../../src/utils/dates';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
+import { formatDate, formatDateDMY, formatDisplayDate } from '../../src/utils/dates';
 import * as Clipboard from 'expo-clipboard';
 
 export default function OnboardLibraryScreen() {
@@ -27,6 +28,7 @@ export default function OnboardLibraryScreen() {
   const [address, setAddress] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [enrolledDate, setEnrolledDate] = useState(formatDate(new Date()));
+  const [showEnrolledDatePicker, setShowEnrolledDatePicker] = useState(false);
   const [adminName, setAdminName] = useState('');
   const [adminPhone, setAdminPhone] = useState('');
   const [adminPassword, setAdminPassword] = useState('123456');
@@ -204,7 +206,7 @@ export default function OnboardLibraryScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.container}>
       <HamburgerMenu title="Onboard New Library" role="SUPER_ADMIN" items={SUPER_ADMIN_MENU} />
 
       <KeyboardAvoidingView
@@ -217,9 +219,6 @@ export default function OnboardLibraryScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.headerTitle}>Onboard Library Tenant</Text>
-          <Text style={styles.subTitle}>Create a new local library and assign its Local Library Admin</Text>
-
           <View style={styles.card}>
             <Text style={styles.sectionTag}>LIBRARY DETAILS</Text>
 
@@ -275,14 +274,19 @@ export default function OnboardLibraryScreen() {
               onChangeText={setContactPhone}
             />
 
-            <Text style={styles.label}>Library Enrolled Date (YYYY-MM-DD)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor="#64748B"
-              value={enrolledDate}
-              onChangeText={setEnrolledDate}
-            />
+            <Text style={styles.label}>Library Enrolled Date</Text>
+            <TouchableOpacity
+              style={[styles.input, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+              onPress={() => setShowEnrolledDatePicker(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#1E3A8A' }}>
+                📅 {enrolledDate ? formatDisplayDate(enrolledDate) : 'Select Date'}
+              </Text>
+              {enrolledDate ? (
+                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>{enrolledDate}</Text>
+              ) : null}
+            </TouchableOpacity>
 
             <Text style={styles.sectionTag}>LOCAL LIBRARY ADMIN CREATION</Text>
 
@@ -370,6 +374,13 @@ export default function OnboardLibraryScreen() {
             </TouchableOpacity>
           </View>
         </ScrollView>
+        <DatePickerModal
+          visible={showEnrolledDatePicker}
+          title="Select Library Enrolled Date"
+          value={enrolledDate}
+          onSelect={(picked) => setEnrolledDate(picked)}
+          onClose={() => setShowEnrolledDatePicker(false)}
+        />
       </KeyboardAvoidingView>
 
       {/* --- SUCCESS ONBOARDING CREDENTIALS MODAL --- */}
@@ -494,7 +505,7 @@ export default function OnboardLibraryScreen() {
           </View>
         </ScrollView>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 

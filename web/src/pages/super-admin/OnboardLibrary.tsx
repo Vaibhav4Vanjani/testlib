@@ -340,7 +340,6 @@ export const SuperAdminOnboardLibrary: React.FC = () => {
             <div style={{ textAlign: 'center', backgroundColor: '#F0FDF4', border: '1px solid #BBF7D0', padding: '16px', borderRadius: '12px' }}>
               <CheckCircle2 size={44} style={{ color: '#16A34A', marginBottom: '8px' }} />
               <h3 style={{ fontSize: '20px', color: '#0F172A', fontWeight: 800 }}>{onboardedResult.libraryName} Created</h3>
-              <p style={{ fontSize: '13px', color: '#64748B', marginTop: '2px' }}>Code: {onboardedResult.libraryCode}</p>
             </div>
 
             <div style={{ backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', padding: '16px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '12px' }}>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { SUPER_ADMIN_MENU } from '../../src/constants/menuItems';
-import { formatDateDMY } from '../../src/utils/dates';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
+import { formatDateDMY, formatDisplayDate } from '../../src/utils/dates';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { useDebounce } from '../../src/hooks/useDebounce';
 
 export default function SuperAdminLibrariesScreen() {
   const queryClient = useQueryClient();
@@ -26,6 +29,7 @@ export default function SuperAdminLibrariesScreen() {
 
   // Edit Mode State
   const [isEditingDetails, setIsEditingDetails] = useState(false);
+  const [showEnrolledDatePicker, setShowEnrolledDatePicker] = useState(false);
   const [editAdminName, setEditAdminName] = useState('');
   const [editAdminPhone, setEditAdminPhone] = useState('');
   const [editSaasPlanType, setEditSaasPlanType] = useState<'MONTHLY' | 'YEARLY'>('MONTHLY');
@@ -33,26 +37,30 @@ export default function SuperAdminLibrariesScreen() {
   const [editEnrolledDate, setEditEnrolledDate] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
+  const debouncedSearch = useDebounce(search, 250);
+
   const { data: libraries, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['super-admin-libraries-summary'],
-    queryFn: async () => {
-      const res = await apiRequest('/super-admin/libraries/summary');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch summary');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/super-admin/libraries/summary', { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
-    placeholderData: (previousData) => previousData,
+    staleTime: 20 * 1000,
   });
 
-  const filteredLibraries = (libraries || []).filter((lib: any) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      lib.name?.toLowerCase().includes(q) ||
-      lib.code?.toLowerCase().includes(q) ||
-      lib.adminName?.toLowerCase().includes(q) ||
-      lib.adminPhone?.includes(q)
+  const filteredLibraries = useMemo(() => {
+    const list = libraries || [];
+    if (!debouncedSearch.trim()) return list;
+    const q = debouncedSearch.toLowerCase();
+    return list.filter(
+      (lib: any) =>
+        lib.name?.toLowerCase().includes(q) ||
+        lib.code?.toLowerCase().includes(q) ||
+        lib.adminName?.toLowerCase().includes(q) ||
+        lib.adminPhone?.includes(q)
     );
-  });
+  }, [libraries, debouncedSearch]);
 
   const handleOpenModal = (lib: any) => {
     setSelectedLibrary(lib);
@@ -97,10 +105,10 @@ export default function SuperAdminLibrariesScreen() {
                 setModalVisible(false);
                 queryClient.invalidateQueries({ queryKey: ['super-admin-libraries-summary'] });
               } else {
-                Alert.alert('Error', res.error?.message || 'Failed to update admin status.');
+                Alert.alert('Unable to Update', getFriendlyErrorMessage(res.error, 'submit'));
               }
             } catch (err: any) {
-              Alert.alert('Error', err.message || 'An error occurred.');
+              Alert.alert('Unable to Update', getFriendlyErrorMessage(err, 'submit'));
             } finally {
               setUpdatingStatus(false);
             }
@@ -146,10 +154,10 @@ export default function SuperAdminLibrariesScreen() {
         setSelectedLibrary(null);
         queryClient.invalidateQueries({ queryKey: ['super-admin-libraries-summary'] });
       } else {
-        Alert.alert('Update Error', res.error?.message || 'Failed to update details.');
+        Alert.alert('Update Error', getFriendlyErrorMessage(res.error, 'submit'));
       }
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'An unexpected error occurred.');
+      Alert.alert('Update Error', getFriendlyErrorMessage(err, 'submit'));
     } finally {
       setSavingDetails(false);
     }
@@ -199,7 +207,7 @@ export default function SuperAdminLibrariesScreen() {
                       📅 Enrolled: {formatDateDMY(lib.enrolledDate || lib.createdAt)}
                     </Text>
                   </View>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
                     {isOverdue && (
                       <View style={styles.overdueBadge}>
                         <Text style={styles.overdueBadgeText}>🔴 DEFAULTER</Text>
@@ -252,7 +260,18 @@ export default function SuperAdminLibrariesScreen() {
 
       {/* MODAL: LOCAL ADMIN DETAILS & SINGLE PLAN RECEIVABLES & EDIT MODE */}
       {selectedLibrary && (
-        <Modal animationType="slide" transparent visible={modalVisible} onRequestClose={() => setModalVisible(false)}>
+        <Modal
+          animationType="slide"
+          transparent
+          visible={modalVisible}
+          onRequestClose={() => {
+            if (showEnrolledDatePicker) {
+              setShowEnrolledDatePicker(false);
+            } else {
+              setModalVisible(false);
+            }
+          }}
+        >
           <View style={styles.modalOverlay}>
             <ScrollView contentContainerStyle={styles.modalScrollContent} bounces={false}>
               <View style={styles.modalCard}>
@@ -332,14 +351,19 @@ export default function SuperAdminLibrariesScreen() {
                       placeholderTextColor="#64748B"
                     />
 
-                    <Text style={styles.inputLabel}>Library Enrolled Date (YYYY-MM-DD)</Text>
-                    <TextInput
-                      style={styles.editInput}
-                      value={editEnrolledDate}
-                      onChangeText={setEditEnrolledDate}
-                      placeholder="YYYY-MM-DD"
-                      placeholderTextColor="#64748B"
-                    />
+                    <Text style={styles.inputLabel}>Library Enrolled Date</Text>
+                    <TouchableOpacity
+                      style={[styles.editInput, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}
+                      onPress={() => setShowEnrolledDatePicker(true)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={{ fontSize: 14, fontWeight: '800', color: '#1E3A8A' }}>
+                        📅 {editEnrolledDate ? formatDisplayDate(editEnrolledDate) : 'Select Enrolled Date'}
+                      </Text>
+                      {editEnrolledDate ? (
+                        <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>{editEnrolledDate}</Text>
+                      ) : null}
+                    </TouchableOpacity>
 
                     <TouchableOpacity
                       style={[styles.saveBtn, savingDetails && styles.btnDisabled]}
@@ -442,6 +466,14 @@ export default function SuperAdminLibrariesScreen() {
                 )}
               </View>
             </ScrollView>
+            <DatePickerModal
+              inline
+              visible={showEnrolledDatePicker}
+              title="Select Library Enrolled Date"
+              value={editEnrolledDate}
+              onSelect={(picked) => setEditEnrolledDate(picked)}
+              onClose={() => setShowEnrolledDatePicker(false)}
+            />
           </View>
         </Modal>
       )}
@@ -474,11 +506,11 @@ const styles = StyleSheet.create({
   },
   emptyText: { color: '#64748B' },
   card: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
-  libName: { color: '#0F172A', fontSize: 17, fontWeight: '800' },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 10 },
+  libName: { color: '#0F172A', fontSize: 17, fontWeight: '800', flexShrink: 1 },
   badge: { backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, alignSelf: 'flex-start' },
   badgeText: { color: '#15803D', fontWeight: '800', fontSize: 11 },
-  adminBanner: { borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  adminBanner: { borderRadius: 10, padding: 12, marginBottom: 12, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   adminBannerActive: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0' },
   adminBannerInactive: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
   adminTitleText: { fontSize: 10, fontWeight: '800', color: '#64748B', textTransform: 'uppercase', marginBottom: 2 },
@@ -489,8 +521,8 @@ const styles = StyleSheet.create({
   statusTagText: { fontSize: 11, fontWeight: '900' },
   textActive: { color: '#15803D' },
   textInactive: { color: '#DC2626' },
-  metricGrid: { flexDirection: 'row', gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
-  metricBox: { flex: 1, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#E2E8F0' },
+  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
+  metricBox: { flex: 1, minWidth: 94, backgroundColor: '#F8FAFC', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#E2E8F0' },
   metricLabel: { color: '#64748B', fontSize: 11, fontWeight: '700' },
   metricValue: { color: '#0F172A', fontSize: 14, fontWeight: '800', marginTop: 4 },
   greenValue: { color: '#16A34A', fontSize: 14, fontWeight: '800', marginTop: 4 },

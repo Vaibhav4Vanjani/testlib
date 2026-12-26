@@ -3,6 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { Appearance } from 'react-native';
+
+try {
+  Appearance.setColorScheme?.('light');
+} catch {
+  // Ignore on platforms that disallow runtime scheme override
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -34,6 +42,7 @@ export default function RootLayout() {
             headerTintColor: '#0F172A',
             headerTitleStyle: { fontWeight: '700' },
             contentStyle: { backgroundColor: '#F8FAFC' },
+            statusBarStyle: 'dark',
           }}
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />

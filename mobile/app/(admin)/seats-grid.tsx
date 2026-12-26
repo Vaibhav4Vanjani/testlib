@@ -5,6 +5,7 @@ import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { sortItemsNaturally } from '../../src/utils/sorting';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
 
 export default function SeatsGridScreen() {
   const { data: seats, isLoading } = useQuery({
@@ -29,9 +30,6 @@ export default function SeatsGridScreen() {
       <HamburgerMenu title="Seat Occupancy Grid" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.headerTitle}>Seat Reservation Grid</Text>
-      <Text style={styles.subTitle}>Live view of seat status, assigned student, and reservation expiry</Text>
-
       <View style={styles.legendRow}>
         <View style={styles.legendItem}><View style={[styles.dot, styles.bgAvailable]} /><Text style={styles.legendText}>Available</Text></View>
         <View style={styles.legendItem}><View style={[styles.dot, styles.bgReserved]} /><Text style={styles.legendText}>Reserved (Unpaid)</Text></View>
@@ -45,7 +43,7 @@ export default function SeatsGridScreen() {
           const isOccupied = seat.status === 'OCCUPIED';
 
           const resInfo = seat.currentReservation;
-          const studentName = resInfo?.studentId?.userId?.fullName || 'Occupant';
+          const studentName = formatStudentDisplayName(resInfo?.studentId?.userId?.fullName, 'Occupant');
           const endAt = resInfo?.endAt ? new Date(resInfo.endAt).toLocaleDateString() : '';
 
           return (
@@ -81,12 +79,12 @@ const styles = StyleSheet.create({
   loadingContainer: { flex: 1, backgroundColor: '#F8FAFC', justifyContent: 'center', alignItems: 'center' },
   headerTitle: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
   subTitle: { fontSize: 14, color: '#64748B', marginTop: 4, marginBottom: 16 },
-  legendRow: { flexDirection: 'row', gap: 16, marginBottom: 20 },
+  legendRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 16 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   legendText: { color: '#64748B', fontSize: 12, fontWeight: '600' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  seatCard: { width: '47%', backgroundColor: '#FFFFFF', borderRadius: 12, padding: 14, borderWidth: 2, minHeight: 100, shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  seatCard: { flexBasis: '47%', flexGrow: 1, minWidth: 135, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 14, borderWidth: 2, minHeight: 100, shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   borderAvailable: { borderColor: '#16A34A' },
   borderReserved: { borderColor: '#D97706' },
   borderOccupied: { borderColor: '#DC2626' },

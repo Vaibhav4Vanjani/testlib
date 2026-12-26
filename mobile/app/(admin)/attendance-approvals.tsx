@@ -17,6 +17,8 @@ import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { getFullImageUrl } from '../../src/constants/config';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
 
 function formatScanTime(dateStr?: string | Date): string {
   if (!dateStr) return 'N/A';
@@ -43,7 +45,7 @@ export default function AttendanceApprovalsScreen() {
     queryKey: ['admin-attendance-requests'],
     queryFn: async () => {
       const res = await apiRequest('/attendance/requests');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch attendance requests');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
   });
@@ -51,22 +53,25 @@ export default function AttendanceApprovalsScreen() {
   const approveMutation = useMutation({
     mutationFn: async (requestId: string) => {
       const res = await apiRequest(`/attendance/requests/${requestId}/approve`, 'POST');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to approve attendance request');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'submit'));
       return res.data;
     },
     onSuccess: (data) => {
       Alert.alert('Approved!', 'Attendance check-in approved. Check-in time set to exact QR scan timestamp.');
       queryClient.invalidateQueries({ queryKey: ['admin-attendance-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-attendance-requests-count'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-dashboard-active-logs'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
     },
     onError: (err: any) => {
-      Alert.alert('Approval Error', err.message);
+      Alert.alert('Approval Error', getFriendlyErrorMessage(err, 'submit'));
     },
   });
 
   const rejectMutation = useMutation({
     mutationFn: async ({ requestId, reason }: { requestId: string; reason: string }) => {
       const res = await apiRequest(`/attendance/requests/${requestId}/reject`, 'POST', { rejectionReason: reason });
-      if (!res.success) throw new Error(res.error?.message || 'Failed to reject attendance request');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'submit'));
       return res.data;
     },
     onSuccess: () => {
@@ -74,9 +79,10 @@ export default function AttendanceApprovalsScreen() {
       setRejectModalVisible(false);
       setRejectionReason('');
       queryClient.invalidateQueries({ queryKey: ['admin-attendance-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-attendance-requests-count'] });
     },
     onError: (err: any) => {
-      Alert.alert('Rejection Error', err.message);
+      Alert.alert('Rejection Error', getFriendlyErrorMessage(err, 'submit'));
     },
   });
 
@@ -116,7 +122,7 @@ export default function AttendanceApprovalsScreen() {
               )}
             </TouchableOpacity>
             <View style={{ flex: 1, marginLeft: 12 }}>
-              <Text style={styles.studentName}>{studentUser.fullName || 'Student'}</Text>
+              <Text style={styles.studentName} numberOfLines={2}>{formatStudentDisplayName(studentUser.fullName)}</Text>
               <Text style={styles.studentPhone}>📞 {studentUser.phone || 'N/A'}</Text>
               <Text style={styles.studentCardNo}>
                 🪪 Card: {profile.studentIdCardNo || 'N/A'}
@@ -194,7 +200,6 @@ export default function AttendanceApprovalsScreen() {
       <HamburgerMenu title="Attendance Approvals" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <View style={styles.headerInfo}>
-        <Text style={styles.headerTitle}>QR Attendance Entry Requests</Text>
         <Text style={styles.headerSub}>
           Entry timestamps are locked to the exact second when the student scanned the QR code.
         </Text>
@@ -357,6 +362,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    flexShrink: 1,
   },
   studentPhone: {
     fontSize: 12,

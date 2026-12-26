@@ -6,13 +6,14 @@ import {
   TouchableOpacity,
   Modal,
   ScrollView,
-  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, usePathname } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { apiRequest } from '../services/api.client';
+import { formatStudentDisplayName } from '../utils/formatting';
+import { MOBILE_DRAWER_VISIBILITY } from '../constants/menuItems';
 
 export interface MenuItem {
   label: string;
@@ -67,6 +68,20 @@ export function HamburgerMenu({ title, role, items }: HamburgerMenuProps) {
   const flags = featureFlags || { enableReservedSeats: true, enableLockers: true, enableReferrals: true };
 
   const filteredItems = (items || []).filter((item) => {
+    if (role === 'LIBRARY_ADMIN') {
+      if (
+        MOBILE_DRAWER_VISIBILITY.hideOperationsAndAlerts &&
+        item.category === 'Operations & Alerts'
+      ) {
+        return false;
+      }
+      if (
+        MOBILE_DRAWER_VISIBILITY.hideAppServicePayment &&
+        item.route === '/(admin)/pay-saas'
+      ) {
+        return false;
+      }
+    }
     if (flags.enableReservedSeats === false) {
       if (item.route.includes('seat-master') || item.route.includes('seats-grid') || item.route === '/(student)/seats') {
         return false;
@@ -102,7 +117,7 @@ export function HamburgerMenu({ title, role, items }: HamburgerMenuProps) {
             <Text style={styles.roleTag}>
               {role === 'SUPER_ADMIN' ? 'SUPER ADMIN' : role === 'LIBRARY_ADMIN' ? 'ADMIN' : 'STUDENT'}
             </Text>
-            <Text style={styles.headerTitle} numberOfLines={1}>
+            <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">
               {title}
             </Text>
           </View>
@@ -118,20 +133,21 @@ export function HamburgerMenu({ title, role, items }: HamburgerMenuProps) {
         </View>
       </SafeAreaView>
 
-      {/* Hamburger Drawer Modal */}
+      {/* Full-Width Hamburger Navigation Menu Modal */}
       <Modal
         animationType="slide"
-        transparent={true}
+        transparent={false}
         visible={modalVisible}
+        statusBarTranslucent={true}
         onRequestClose={() => setModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <Pressable style={styles.backdrop} onPress={() => setModalVisible(false)} />
-
-          <SafeAreaView edges={['top', 'bottom', 'right']} style={styles.drawerContainer}>
+          <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.drawerContainer}>
             <View style={styles.drawerHeader}>
               <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={styles.drawerUser}>{user?.fullName || 'User'}</Text>
+                <Text style={styles.drawerUser} numberOfLines={1}>
+                  {formatStudentDisplayName(user?.fullName, 'User')}
+                </Text>
                 <Text style={styles.drawerRole}>
                   {role === 'SUPER_ADMIN' ? 'Super Admin' : role === 'LIBRARY_ADMIN' ? 'Library Admin' : 'Student'}
                   {user?.libraryName ? ` • ${user.libraryName}` : ''}
@@ -206,7 +222,8 @@ const styles = StyleSheet.create({
   },
   titleContainer: {
     flex: 1,
-    paddingRight: 12,
+    minWidth: 0,
+    paddingRight: 10,
   },
   roleTag: {
     fontSize: 10,
@@ -243,17 +260,13 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    flexDirection: 'row',
-  },
-  backdrop: {
-    flex: 0.2,
+    width: '100%',
+    backgroundColor: '#FFFFFF',
   },
   drawerContainer: {
-    flex: 0.8,
+    flex: 1,
+    width: '100%',
     backgroundColor: '#FFFFFF',
-    borderLeftWidth: 1,
-    borderLeftColor: '#E2E8F0',
   },
   drawerHeader: {
     backgroundColor: '#F8FAFC',

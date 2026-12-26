@@ -16,12 +16,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
-import { ReceiptModal, type IReceiptData } from '../../src/components/ReceiptModal';
-import { formatDateDMY, formatShiftTiming } from '../../src/utils/dates';
+import { ReceiptModal, formatReceiptNumber, type IReceiptData } from '../../src/components/ReceiptModal';
+import { DatePickerModal } from '../../src/components/DatePickerModal';
+import { formatDateDMY, formatDisplayDate, formatShiftTiming } from '../../src/utils/dates';
+import { useDebounce } from '../../src/hooks/useDebounce';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
 
 export default function AdminReceiptsScreen() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 250);
 
   // View Receipt Modal
   const [selectedReceipt, setSelectedReceipt] = useState<IReceiptData | null>(null);
@@ -29,6 +34,7 @@ export default function AdminReceiptsScreen() {
 
   // Edit Enrolled Date Modal
   const [dateModalVisible, setDateModalVisible] = useState(false);
+  const [showEnrolledDatePicker, setShowEnrolledDatePicker] = useState(false);
   const [selectedForDateEdit, setSelectedForDateEdit] = useState<any | null>(null);
   const [newEnrolledDate, setNewEnrolledDate] = useState('');
   const [updatingDate, setUpdatingDate] = useState(false);
@@ -40,16 +46,17 @@ export default function AdminReceiptsScreen() {
     isRefetching,
   } = useQuery({
     queryKey: ['admin-receipts'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/receipts');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch receipts');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/receipts', { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
+    staleTime: 20 * 1000,
   });
 
   const filteredReceipts = useMemo(() => {
-    if (!search.trim()) return receipts;
-    const q = search.toLowerCase().trim();
+    if (!debouncedSearch.trim()) return receipts;
+    const q = debouncedSearch.toLowerCase().trim();
     return (receipts || []).filter(
       (r: any) =>
         r.studentName?.toLowerCase().includes(q) ||
@@ -57,7 +64,7 @@ export default function AdminReceiptsScreen() {
         r.studentIdCardNo?.toLowerCase().includes(q) ||
         String(r.receiptId || '').toLowerCase().includes(q)
     );
-  }, [receipts, search]);
+  }, [receipts, debouncedSearch]);
 
   const stats = useMemo(() => {
     const totalCount = receipts.length;
@@ -72,8 +79,6 @@ export default function AdminReceiptsScreen() {
     receiptId: r.receiptId,
     studentName: r.studentName,
     phone: r.phone,
-    email: r.email,
-    studentIdCardNo: r.studentIdCardNo,
     aadharNumber: r.aadharNumber,
     enrolledDate: r.enrolledDate,
     fromDate: r.fromDate,
@@ -86,10 +91,13 @@ export default function AdminReceiptsScreen() {
     lockerNumber: r.lockerNumber,
     totalAmount: Number(r.amount) || 0,
     paymentMode: r.paymentMethod || 'CASH',
-    libraryName: r.libraryName || 'NextLib Study Center',
+    paymentStatus: r.paymentStatus || 'APPROVED',
+    transactionId: r.paymentId ? String(r.paymentId) : undefined,
+    libraryName: r.libraryName || 'NextLib Study Centre',
     libraryCode: r.libraryCode,
     libraryAddress: r.libraryAddress,
     libraryPhone: r.libraryPhone,
+    libraryLogoUrl: r.libraryLogoUrl,
   });
 
   const handleOpenReceipt = (r: any) => {
@@ -99,17 +107,20 @@ export default function AdminReceiptsScreen() {
 
   const handleQuickShare = async (r: any) => {
     try {
+      const seatTxt = r.seatNumber && !['None', 'Unreserved', 'N/A'].includes(r.seatNumber) ? `Seat ${r.seatNumber}` : '';
+      const lockerTxt = r.lockerNumber && !['None', 'N/A'].includes(r.lockerNumber) ? `Locker ${r.lockerNumber}` : '';
       const msg = [
-        `${r.libraryName || 'NextLib'} — Official Fee Receipt`,
-        `Receipt No: ${r.receiptId}`,
-        `Student: ${r.studentName} (${r.phone})`,
-        `ID Card: ${r.studentIdCardNo}`,
-        `Enrolled Date: ${formatDateDMY(r.enrolledDate)}`,
+        `${r.libraryName || 'NextLib Study Centre'} — Official Fee Receipt`,
+        `Receipt No: ${formatReceiptNumber(r.receiptId)}`,
+        `Student: ${r.studentName}${r.phone && r.phone !== 'N/A' ? ` (${r.phone})` : ''}`,
+        r.aadharNumber ? `Aadhar: ${r.aadharNumber}` : '',
+        `Payment Date: ${formatDateDMY(r.enrolledDate)}`,
         `Membership: ${formatDateDMY(r.fromDate)} to ${formatDateDMY(r.toDate)}`,
-        `Shift: ${formatShiftTiming(r.fromTime, r.toTime)}`,
-        `Seat: ${r.seatNumber || 'None'} | Locker: ${r.lockerNumber || 'None'}`,
-        `Amount Paid (${r.paymentMethod || 'CASH'}): Rs. ${(Number(r.amount) || 0).toLocaleString()}`,
-      ].join('\n');
+        r.fromTime && r.toTime ? `Shift: ${formatShiftTiming(r.fromTime, r.toTime)}` : '',
+        seatTxt ? `Seat: ${seatTxt}` : '',
+        lockerTxt ? `Locker: ${lockerTxt}` : '',
+        `Amount Paid (${(r.paymentMethod || 'CASH').replace(/_/g, ' ')}): Rs. ${(Number(r.amount) || 0).toLocaleString('en-IN')}`,
+      ].filter(Boolean).join('\n');
       await Share.share({ title: `Receipt - ${r.studentName}`, message: msg });
     } catch (e: any) {
       Alert.alert('Share Error', e?.message || 'Unable to share receipt');
@@ -181,26 +192,6 @@ export default function AdminReceiptsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <Text style={styles.headerTitle}>Enrollment Fee Receipts</Text>
-        <Text style={styles.subTitle}>
-          View official receipts, share details, or update student enrollment dates
-        </Text>
-
-        {/* Metrics Strip */}
-        <View style={styles.statsRow}>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Receipts</Text>
-            <Text style={[styles.statVal, { color: '#2563EB' }]}>{stats.totalCount}</Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Collected</Text>
-            <Text style={[styles.statVal, { color: '#16A34A' }]}>₹{stats.totalRevenue.toLocaleString()}</Text>
-          </View>
-          <View style={styles.statCard}>
-            <Text style={styles.statLabel}>Reserved Seats</Text>
-            <Text style={[styles.statVal, { color: '#4F46E5' }]}>{stats.withSeats}</Text>
-          </View>
-        </View>
 
         {/* Search Input */}
         <TextInput
@@ -225,9 +216,9 @@ export default function AdminReceiptsScreen() {
             >
               <View style={styles.cardHeader}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.studentName}>{r.studentName}</Text>
+                  <Text style={styles.studentName} numberOfLines={2}>{formatStudentDisplayName(r.studentName)}</Text>
                   <Text style={styles.metaText}>
-                    {r.studentIdCardNo} • 📞 {r.phone}
+                    {r.phone}
                   </Text>
                 </View>
                 <View style={styles.amountBadge}>
@@ -261,9 +252,6 @@ export default function AdminReceiptsScreen() {
                 <TouchableOpacity style={styles.viewBtn} onPress={() => handleOpenReceipt(r)}>
                   <Text style={styles.viewBtnText}>👁️ View Receipt</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.editDateBtn} onPress={() => handleOpenEditDate(r)}>
-                  <Text style={styles.editDateBtnText}>📅 Edit Date</Text>
-                </TouchableOpacity>
                 <TouchableOpacity style={styles.shareBtn} onPress={() => handleQuickShare(r)}>
                   <Text style={styles.shareBtnText}>📤 Share</Text>
                 </TouchableOpacity>
@@ -285,7 +273,13 @@ export default function AdminReceiptsScreen() {
         animationType="slide"
         transparent
         visible={dateModalVisible}
-        onRequestClose={() => setDateModalVisible(false)}
+        onRequestClose={() => {
+          if (showEnrolledDatePicker) {
+            setShowEnrolledDatePicker(false);
+          } else {
+            setDateModalVisible(false);
+          }
+        }}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -294,19 +288,27 @@ export default function AdminReceiptsScreen() {
               {selectedForDateEdit?.studentName} ({selectedForDateEdit?.studentIdCardNo})
             </Text>
 
-            <Text style={styles.inputLabel}>Enrolled Date (YYYY-MM-DD or DD-MM-YYYY) *</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="e.g. 2026-04-01"
-              placeholderTextColor="#64748B"
-              value={newEnrolledDate}
-              onChangeText={setNewEnrolledDate}
-            />
+            <Text style={styles.inputLabel}>Enrolled Date *</Text>
+            <TouchableOpacity
+              style={[styles.input, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', paddingVertical: 12 }]}
+              onPress={() => setShowEnrolledDatePicker(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#1E3A8A' }}>
+                📅 {newEnrolledDate ? formatDisplayDate(newEnrolledDate) : 'Select Enrolled Date'}
+              </Text>
+              {newEnrolledDate ? (
+                <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>{newEnrolledDate}</Text>
+              ) : null}
+            </TouchableOpacity>
 
             <View style={styles.modalBtnRow}>
               <TouchableOpacity
                 style={styles.cancelBtn}
-                onPress={() => setDateModalVisible(false)}
+                onPress={() => {
+                  setShowEnrolledDatePicker(false);
+                  setDateModalVisible(false);
+                }}
                 disabled={updatingDate}
               >
                 <Text style={styles.cancelBtnText}>Cancel</Text>
@@ -324,6 +326,14 @@ export default function AdminReceiptsScreen() {
               </TouchableOpacity>
             </View>
           </View>
+          <DatePickerModal
+            inline
+            visible={showEnrolledDatePicker}
+            title="Select Enrolled Date"
+            value={newEnrolledDate}
+            onSelect={(picked) => setNewEnrolledDate(picked)}
+            onClose={() => setShowEnrolledDatePicker(false)}
+          />
         </View>
       </Modal>
     </View>
@@ -336,9 +346,10 @@ const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 40 },
   headerTitle: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
   subTitle: { fontSize: 13, color: '#64748B', marginTop: 2, marginBottom: 14 },
-  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  statsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
   statCard: {
     flex: 1,
+    minWidth: 96,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 12,
@@ -375,9 +386,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  studentName: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
-  metaText: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  studentName: { fontSize: 16, fontWeight: '800', color: '#0F172A', flexShrink: 1 },
+  metaText: { fontSize: 12, color: '#64748B', marginTop: 2, flexShrink: 1 },
   amountBadge: {
     backgroundColor: '#F0FDF4',
     borderWidth: 1,

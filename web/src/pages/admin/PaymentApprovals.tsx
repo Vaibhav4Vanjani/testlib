@@ -37,7 +37,7 @@ export const AdminPaymentApprovals: React.FC = () => {
     try {
       const res = await apiRequest(`/payments/${paymentId}/approve`, 'POST', { adminNotes: 'Verified & approved' });
       if (res.success) {
-        alert('Payment approved successfully! Student plan extended and amenities allocated.');
+        alert('Payment approved successfully! Student plan extended allocated.');
         fetchPendingPayments();
       } else {
         alert(res.error?.message || 'Failed to approve payment');

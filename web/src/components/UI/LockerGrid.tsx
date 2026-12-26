@@ -25,6 +25,7 @@ export const LockerGrid: React.FC<LockerGridProps> = ({
   lockers,
   selectedLockerId,
   onSelectLocker,
+  onRemoveLocker,
   showDetailsOnHover = true,
   loading = false,
 }) => {
@@ -151,12 +152,22 @@ export const LockerGrid: React.FC<LockerGridProps> = ({
               <button
                 key={locker._id}
                 type="button"
-                onClick={() => isAvailable && onSelectLocker && onSelectLocker(locker)}
-                disabled={!isAvailable && !onSelectLocker}
+                onClick={() => {
+                  if (isSelected && onRemoveLocker) {
+                    onRemoveLocker();
+                    return;
+                  }
+                  if (isAvailable && onSelectLocker) {
+                    onSelectLocker(locker);
+                  }
+                }}
+                disabled={!isAvailable && !(isSelected && onRemoveLocker) && !onSelectLocker}
                 title={
-                  showDetailsOnHover
-                    ? `${locker.lockerNumber} (${locker.status})`
-                    : locker.lockerNumber
+                  isSelected && onRemoveLocker
+                    ? `${locker.lockerNumber} (Selected - Click to remove)`
+                    : showDetailsOnHover
+                      ? `${locker.lockerNumber} (${locker.status})`
+                      : locker.lockerNumber
                 }
                 style={{
                   backgroundColor: bg,
@@ -167,7 +178,7 @@ export const LockerGrid: React.FC<LockerGridProps> = ({
                   flexDirection: 'column',
                   alignItems: 'center',
                   gap: '4px',
-                  cursor: isAvailable || onSelectLocker ? 'pointer' : 'default',
+                  cursor: isAvailable || (isSelected && onRemoveLocker) || onSelectLocker ? 'pointer' : 'default',
                   transition: 'transform 0.15s ease',
                   opacity: isAvailable || isSelected ? 1 : 0.7,
                 }}

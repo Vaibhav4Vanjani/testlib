@@ -6,6 +6,7 @@ import * as Clipboard from 'expo-clipboard';
 import { apiRequest } from '../../src/services/api.client';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
 
 export default function ReferralScreen() {
   const router = useRouter();
@@ -15,7 +16,7 @@ export default function ReferralScreen() {
     queryKey: ['student-referrals'],
     queryFn: async () => {
       const res = await apiRequest('/students/referrals');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch referrals');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
   });
@@ -41,7 +42,7 @@ export default function ReferralScreen() {
             Referral System Disabled
           </Text>
           <Text style={{ fontSize: 14, color: '#64748B', textAlign: 'center', marginBottom: 20 }}>
-            {(error as Error)?.message || 'Student Referral feature is currently disabled for your library.'}
+            {getFriendlyErrorMessage(error, 'load', 'Student Referral feature is currently unavailable.')}
           </Text>
           <TouchableOpacity
             style={{ backgroundColor: '#2563EB', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 }}
@@ -64,9 +65,6 @@ export default function ReferralScreen() {
       <HamburgerMenu title="Invite Friends & Earn Rewards" role="STUDENT" items={STUDENT_MENU} />
 
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.headerTitle}>Invite Friends & Earn</Text>
-        <Text style={styles.subTitle}>Share your unique referral code with fellow students</Text>
-
         {/* Referral Code Card */}
         <View style={styles.codeCard}>
           <Text style={styles.codeLabel}>YOUR REFERRAL CODE</Text>
@@ -106,7 +104,7 @@ export default function ReferralScreen() {
         ) : (
           referrals.map((ref: any, idx: number) => (
             <View key={ref._id || idx} style={styles.refCard}>
-              <View>
+              <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={styles.refName}>{ref.referredUserId?.fullName || 'Student'}</Text>
                 <Text style={styles.refDate}>
                   {ref.createdAt ? new Date(ref.createdAt).toLocaleDateString() : ''}

@@ -286,7 +286,7 @@ export default function SendNotificationScreen() {
   }, [daysInMonthCount, startDay]);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View style={styles.container}>
       <HamburgerMenu title="Send Student Notification" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <KeyboardAvoidingView
@@ -295,9 +295,6 @@ export default function SendNotificationScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Text style={styles.headerTitle}>Send Notification</Text>
-          <Text style={styles.subTitle}>Push light-theme announcement banners to student dashboards</Text>
-
           {/* BROADCAST FORM CARD */}
           <View style={styles.card}>
             <Text style={styles.label}>Recipient Target *</Text>
@@ -691,7 +688,7 @@ export default function SendNotificationScreen() {
           </Modal>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -715,8 +712,8 @@ const styles = StyleSheet.create({
   chipsContainer: { marginTop: 4 },
   chipsTitle: { fontSize: 11, fontWeight: '700', color: '#475569', marginBottom: 6 },
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, gap: 6 },
-  chipText: { fontSize: 12, fontWeight: '700', color: '#1E40AF' },
+  chip: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, gap: 6 },
+  chipText: { fontSize: 12, fontWeight: '700', color: '#1E40AF', flexShrink: 1 },
   chipRemove: { fontSize: 12, fontWeight: '800', color: '#EF4444' },
   input: { backgroundColor: '#F8FAFC', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: '#0F172A', fontSize: 14, borderWidth: 1, borderColor: '#CBD5E1', marginBottom: 10 },
   pickerRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },

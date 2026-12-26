@@ -63,9 +63,6 @@ export default function FeatureFlagsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <Text style={styles.headerTitle}>Feature Visibility Management</Text>
-        <Text style={styles.subTitle}>Enable or disable platform features dynamically per local library</Text>
-
         {libraries?.map((lib: any) => {
           const flags = lib.featureFlags || {
             enableReservedSeats: true,

@@ -234,9 +234,6 @@ export const Login: React.FC = () => {
             >
               <div>
                 <div style={{ fontSize: '16px', fontWeight: 700, color: '#0F172A' }}>🏛️ {lib.libraryName}</div>
-                <div style={{ fontSize: '12px', color: '#64748B', marginTop: '2px' }}>
-                  {lib.city ? `📍 ${lib.city} • ` : ''}Code: {lib.code}
-                </div>
               </div>
               <span style={{ fontSize: '12px', fontWeight: 700, color: '#059669', backgroundColor: '#ECFDF5', padding: '4px 10px', borderRadius: '6px' }}>
                 Select ➔

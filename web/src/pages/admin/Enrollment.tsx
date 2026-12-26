@@ -4,7 +4,7 @@ import { apiRequest } from '../../services/api.client';
 import { HOURLY_TIME_SLOTS, getValidToTimeSlots, calculateSlotDurationHours, calculateSlotPricing, parseTimeToHourNum } from '../../utils/timeSlots';
 import { SeatGrid, type ISeat } from '../../components/UI/SeatGrid';
 import { LockerGrid, type ILocker } from '../../components/UI/LockerGrid';
-import { UserPlus, Upload, Calculator, Tag, AlertTriangle } from 'lucide-react';
+import { UserPlus, Upload, Calculator, Tag, AlertTriangle, X } from 'lucide-react';
 import { formatDate, addMonths, calculateExactMonthsAndDays } from '../../utils/dates';
 import { useToast } from '../../components/UI/Toast';
 import { SpinnerOverlay } from '../../components/UI/Spinner';
@@ -545,8 +545,36 @@ export const AdminEnrollment: React.FC = () => {
 
           {/* AMENITIES MAP */}
           <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '12px' }}>
               <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: '#059669' }}>3. Assign Reading Seat</h3>
+              {selectedSeatId && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {selectedSeatObj && (
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#4338CA', backgroundColor: '#EEF2FF', padding: '4px 10px', borderRadius: '999px', border: '1px solid #C7D2FE' }}>
+                      Selected: {selectedSeatObj.seatNumber} (Floor {selectedSeatObj.floor || 1})
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSeatId(null)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 10px',
+                      fontSize: '12px',
+                      color: '#DC2626',
+                      backgroundColor: '#FEF2F2',
+                      border: '1px solid #FCA5A5',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <X size={14} /> Remove Seat
+                  </button>
+                </div>
+              )}
             </div>
             {!dateValidation.isValid ? (
               <div style={{ textAlign: 'center', padding: '24px', color: '#94A3B8', fontSize: '13px', backgroundColor: '#F8FAFC', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
@@ -565,8 +593,36 @@ export const AdminEnrollment: React.FC = () => {
 
           {paymentMaster?.featureFlags?.enableLockers !== false && (
             <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '12px' }}>
                 <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: '#D97706' }}>4. Assign Storage Locker</h3>
+                {selectedLockerId && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {selectedLockerObj && (
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#B45309', backgroundColor: '#FEF3C7', padding: '4px 10px', borderRadius: '999px', border: '1px solid #FDE68A' }}>
+                        Selected: {selectedLockerObj.lockerNumber} (Floor {selectedLockerObj.floor || 1})
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLockerId(null)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 10px',
+                        fontSize: '12px',
+                        color: '#DC2626',
+                        backgroundColor: '#FEF2F2',
+                        border: '1px solid #FCA5A5',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <X size={14} /> Remove Locker
+                    </button>
+                  </div>
+                )}
               </div>
               {!dateValidation.isValid ? (
                 <div style={{ textAlign: 'center', padding: '24px', color: '#94A3B8', fontSize: '13px', backgroundColor: '#F8FAFC', borderRadius: '12px', border: '1px solid #E2E8F0' }}>

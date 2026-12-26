@@ -34,9 +34,6 @@ export default function SuperAdminAnalyticsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <Text style={styles.headerTitle}>Platform Financial Analytics</Text>
-        <Text style={styles.subTitle}>SaaS platform earnings per month and library breakdown</Text>
-
         <View style={styles.heroCard}>
           <Text style={styles.heroLabel}>TOTAL PLATFORM EARNINGS (THIS MONTH)</Text>
           <Text style={styles.heroValue}>₹{totalMonthlyEarnings.toLocaleString()}</Text>
@@ -48,7 +45,7 @@ export default function SuperAdminAnalyticsScreen() {
         ) : (
           perLibraryEarnings.map((lib: any) => (
             <View key={lib.libraryId} style={styles.rowCard}>
-              <View>
+              <View style={{ flex: 1, marginRight: 10 }}>
                 <Text style={styles.libName}>{lib.libraryName} ({lib.libraryCode})</Text>
               </View>
               <Text style={styles.libEarnings}>₹{lib.total.toLocaleString()}</Text>

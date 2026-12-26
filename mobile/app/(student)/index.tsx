@@ -8,6 +8,8 @@ import { useAuthStore } from '../../src/store/authStore';
 
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { STUDENT_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { ErrorStateCard, LoadingStateCard } from '../../src/components/FeedbackStates';
 
 function formatNotifExpiry(dateStr?: string | Date): string {
   if (!dateStr) return 'N/A';
@@ -28,11 +30,11 @@ export default function StudentDashboard() {
   const router = useRouter();
   const logout = useAuthStore((state) => state.logout);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['student-dashboard'],
     queryFn: async () => {
       const res = await apiRequest('/students/dashboard');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch dashboard');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
   });
@@ -89,8 +91,18 @@ export default function StudentDashboard() {
 
       <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor="#6366F1" />}
+        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor="#2563EB" />}
       >
+        {isError ? (
+          <ErrorStateCard
+            title="Unable to load dashboard"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
+        ) : isLoading && !data ? (
+          <LoadingStateCard message="Loading your study portal..." />
+        ) : undefined}
+
         {/* Banner / Library Status */}
         <View style={styles.bannerCard}>
           <View style={styles.bannerHeader}>
@@ -398,6 +410,7 @@ const styles = StyleSheet.create({
   },
   actionBtnRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
     marginTop: 16,
   },
@@ -441,11 +454,13 @@ const styles = StyleSheet.create({
   },
   gridRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 20,
   },
   gridCard: {
     flex: 1,
+    minWidth: 140,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,

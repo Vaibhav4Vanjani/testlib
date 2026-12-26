@@ -5,6 +5,8 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest } from '../../src/services/api.client';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { ERP_COLORS } from '../../src/constants/theme';
 
 export default function QRScannerScreen() {
   const router = useRouter();
@@ -17,7 +19,7 @@ export default function QRScannerScreen() {
     queryKey: ['student-current-session'],
     queryFn: async () => {
       const res = await apiRequest('/attendance/current-session');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch current session');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
   });
@@ -31,16 +33,24 @@ export default function QRScannerScreen() {
     'Rejected by Admin';
 
   if (!permission) {
-    return <View style={styles.container} />;
+    return <View style={styles.containerCenter} />;
   }
 
   if (!permission.granted) {
     return (
       <View style={styles.containerCenter}>
-        <Text style={styles.permissionText}>Camera permission required to scan attendance QR</Text>
-        <TouchableOpacity style={styles.button} onPress={requestPermission}>
-          <Text style={styles.buttonText}>Grant Permission</Text>
-        </TouchableOpacity>
+        <View style={styles.permissionCard}>
+          <Text style={styles.permissionTitle}>Camera Access Needed</Text>
+          <Text style={styles.permissionText}>
+            Allow camera permission to scan the attendance QR code displayed at your study centre.
+          </Text>
+          <TouchableOpacity style={styles.button} onPress={requestPermission}>
+            <Text style={styles.buttonText}>Grant Camera Permission</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+            <Text style={styles.backBtnText}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -76,12 +86,12 @@ export default function QRScannerScreen() {
           { text: 'OK', onPress: () => router.replace('/(student)') },
         ]);
       } else {
-        Alert.alert('Check-In Failed', res.error?.message || 'Verification failed', [
+        Alert.alert('Check-In Failed', getFriendlyErrorMessage(res.error, 'scan'), [
           { text: 'Try Again', onPress: () => setScanned(false) },
         ]);
       }
     } catch (err: any) {
-      Alert.alert('Invalid QR Code', err.message || 'Scanned code verification failed', [
+      Alert.alert('Invalid QR Code', getFriendlyErrorMessage(err, 'scan', 'Scanned code is not valid. Please try again.'), [
         { text: 'Scan Again', onPress: () => setScanned(false) },
       ]);
     } finally {
@@ -177,7 +187,7 @@ export default function QRScannerScreen() {
             </Text>
             {loading && (
               <View style={styles.loadingOverlay}>
-                <ActivityIndicator size="large" color="#6366F1" />
+                <ActivityIndicator size="large" color={ERP_COLORS.primary} />
                 <Text style={styles.verifyingText}>Verifying...</Text>
               </View>
             )}
@@ -195,30 +205,50 @@ const styles = StyleSheet.create({
   },
   containerCenter: {
     flex: 1,
-    backgroundColor: '#0F172A',
+    backgroundColor: ERP_COLORS.background,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
+  permissionCard: {
+    backgroundColor: ERP_COLORS.surface,
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: ERP_COLORS.border,
+  },
+  permissionTitle: {
+    color: ERP_COLORS.textPrimary,
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
   permissionText: {
-    color: '#F8FAFC',
-    fontSize: 16,
+    color: ERP_COLORS.textMuted,
+    fontSize: 14,
+    lineHeight: 20,
     textAlign: 'center',
     marginBottom: 20,
   },
   button: {
-    backgroundColor: '#6366F1',
+    backgroundColor: ERP_COLORS.primary,
     paddingHorizontal: 24,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 10,
+    width: '100%',
+    alignItems: 'center',
   },
   buttonText: {
     color: '#FFFFFF',
     fontWeight: '700',
+    fontSize: 14,
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -226,12 +256,12 @@ const styles = StyleSheet.create({
     width: 250,
     height: 250,
     borderWidth: 3,
-    borderColor: '#6366F1',
+    borderColor: ERP_COLORS.primary,
     borderRadius: 16,
     backgroundColor: 'transparent',
   },
   instructionText: {
-    color: '#F8FAFC',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
     marginTop: 24,
@@ -240,13 +270,15 @@ const styles = StyleSheet.create({
   },
   loadingOverlay: {
     position: 'absolute',
-    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+    backgroundColor: ERP_COLORS.surface,
     padding: 24,
     borderRadius: 16,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: ERP_COLORS.border,
   },
   verifyingText: {
-    color: '#F8FAFC',
+    color: ERP_COLORS.textPrimary,
     marginTop: 12,
     fontWeight: '700',
   },

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -21,6 +21,9 @@ import { sortItemsNaturally } from '../../src/utils/sorting';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
 import { useDebounce } from '../../src/hooks/useDebounce';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 const parseItemPrefixAndNum = (numStr: string) => {
   const str = (numStr || '').trim();
@@ -184,42 +187,44 @@ export default function SeatMasterScreen() {
   const [showFilterToModal, setShowFilterToModal] = useState(false);
 
   // Fetch Seat Master
-  const { data, isLoading, isError, error, refetch } = useQuery({
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['seat-master-list', selectedFloorFilter],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const params: string[] = [];
       if (selectedFloorFilter) params.push(`floor=${selectedFloorFilter}`);
       const qStr = params.length > 0 ? `?${params.join('&')}` : '';
-      const res = await apiRequest(`/admin/seat-master${qStr}`);
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch Seat Master');
+      const res = await apiRequest(`/admin/seat-master${qStr}`, { signal });
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data;
     },
-    placeholderData: (previousData) => previousData,
+    staleTime: 20 * 1000,
     retry: 1,
   });
 
   // Fetch Active Students for Library
   const { data: activeStudents, isLoading: loadingStudents } = useQuery({
     queryKey: ['active-students-list'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/students?status=ACTIVE&limit=200');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/students?status=ACTIVE&limit=200', { signal });
       return res.data?.students || [];
     },
+    staleTime: 60 * 1000,
     retry: 1,
   });
 
   // Fetch Payment Master (for featureFlags & active pricing)
   const { data: paymentMasterData } = useQuery({
     queryKey: ['payment-master'],
-    queryFn: async () => {
-      const res = await apiRequest('/admin/payment-master');
+    queryFn: async ({ signal }) => {
+      const res = await apiRequest('/admin/payment-master', { signal });
       return res.data || null;
     },
+    staleTime: 60 * 1000,
   });
 
-  const seats = data?.seats || [];
-  const floorsMap: Record<number, any[]> = data?.floorsMap || {};
-  const apiFloorNumbers: number[] = data?.floorNumbers || [];
+  const seats = Array.isArray(data?.seats) ? data.seats : [];
+  const floorsMap: Record<number, any[]> = (data?.floorsMap && typeof data.floorsMap === 'object') ? data.floorsMap : {};
+  const apiFloorNumbers: number[] = Array.isArray(data?.floorNumbers) ? data.floorNumbers : [];
   const rawFloorNumbers = Object.keys(floorsMap).map((f) => parseInt(f, 10)).filter((n) => !isNaN(n)).sort((a, b) => a - b);
   const combinedFloors = Array.from(new Set([...apiFloorNumbers, ...rawFloorNumbers])).sort((a, b) => a - b);
   const floorNumbers = combinedFloors.length > 0 ? combinedFloors : [1];
@@ -279,6 +284,74 @@ export default function SeatMasterScreen() {
     }
   };
 
+  const isSeatOccupiedInTimeSlot = (seat: any, fTime: string, tTime: string) => {
+    if (!seat) return false;
+    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
+      ? seat.assignedReservations
+      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+
+    return activeList.some((r: any) => {
+      const f1 = parseTimeToHourNum(r.fromTime || '06:00');
+      const t1 = parseTimeToHourNum(r.toTime || '23:00');
+      const f2 = parseTimeToHourNum(fTime);
+      const t2 = parseTimeToHourNum(tTime);
+      const effT1 = t1 > f1 ? t1 : 24;
+      const effT2 = t2 > f2 ? t2 : 24;
+      return f1 < effT2 && effT1 > f2;
+    });
+  };
+
+  const isSeatAssignedToStudent = (seat: any, searchStr: string) => {
+    if (!seat || !searchStr.trim()) return false;
+    const sTerm = searchStr.trim().toLowerCase();
+    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
+      ? seat.assignedReservations
+      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+
+    return activeList.some((r: any) => {
+      const uName = (r.studentId?.userId?.fullName || '').toLowerCase();
+      const uPhone = (r.studentId?.userId?.phone || '').toLowerCase();
+      return uName.includes(sTerm) || uPhone.includes(sTerm);
+    });
+  };
+
+  const isSeatOccupiedInTimeSlotOrOverall = useCallback((seat: any) => {
+    if (!seat) return false;
+    if (filterFromTime !== 'ALL' && filterToTime !== 'ALL') {
+      return isSeatOccupiedInTimeSlot(seat, filterFromTime, filterToTime);
+    }
+    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
+      ? seat.assignedReservations
+      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
+    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
+    return seat.status === 'OCCUPIED' || seat.status === 'RESERVED' || activeList.length > 0;
+  }, [filterFromTime, filterToTime]);
+
+  const filteredSeats = useMemo(() => {
+    const queryStr = debouncedFilterSearchStudent.trim();
+    return sortItemsNaturally(
+      seats.filter((s: any) => {
+        if (!s) return false;
+        if (s.floor !== selectedFloorFilter) return false;
+        if (queryStr && !isSeatAssignedToStudent(s, queryStr)) return false;
+        return true;
+      }),
+      'seatNumber'
+    );
+  }, [seats, selectedFloorFilter, debouncedFilterSearchStudent]);
+
+  const { totalSeatsCount, occupiedSeatsCount, availableSeatsCount } = useMemo(() => {
+    const total = filteredSeats.length;
+    const occupied = filteredSeats.filter(isSeatOccupiedInTimeSlotOrOverall).length;
+    return {
+      totalSeatsCount: total,
+      occupiedSeatsCount: occupied,
+      availableSeatsCount: total - occupied,
+    };
+  }, [filteredSeats, isSeatOccupiedInTimeSlotOrOverall]);
+
   if (isLoading && !data) {
     return (
       <View style={styles.loadingContainer}>
@@ -292,12 +365,12 @@ export default function SeatMasterScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Seat Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Seat Layout</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request timed out or failed.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Seat Layout"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -342,6 +415,7 @@ export default function SeatMasterScreen() {
                 setActionMenuVisible(false);
                 setSelectedSeat(null);
                 queryClient.invalidateQueries({ queryKey: ['seat-master-list'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
               } else {
                 Alert.alert('Error', res.error?.message || 'Failed to delete seat');
               }
@@ -502,6 +576,7 @@ export default function SeatMasterScreen() {
                 Alert.alert('Seat Released', `Seat ${selectedSeat.seatNumber} reservation released.`);
                 setActionMenuVisible(false);
                 queryClient.invalidateQueries({ queryKey: ['seat-master-list'] });
+                queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
               } else {
                 Alert.alert('Error', res.error?.message || 'Failed to release seat.');
               }
@@ -516,76 +591,14 @@ export default function SeatMasterScreen() {
     );
   };
 
-  const isSeatOccupiedInTimeSlot = (seat: any, fTime: string, tTime: string) => {
-    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
-      ? seat.assignedReservations
-      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-
-    return activeList.some((r: any) => {
-      const f1 = parseTimeToHourNum(r.fromTime || '06:00');
-      const t1 = parseTimeToHourNum(r.toTime || '23:00');
-      const f2 = parseTimeToHourNum(fTime);
-      const t2 = parseTimeToHourNum(tTime);
-      const effT1 = t1 > f1 ? t1 : 24;
-      const effT2 = t2 > f2 ? t2 : 24;
-      return f1 < effT2 && effT1 > f2;
-    });
-  };
-
-  const isSeatAssignedToStudent = (seat: any, searchStr: string) => {
-    if (!searchStr.trim()) return false;
-    const sTerm = searchStr.trim().toLowerCase();
-    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
-      ? seat.assignedReservations
-      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-
-    return activeList.some((r: any) => {
-      const uName = (r.studentId?.userId?.fullName || '').toLowerCase();
-      const uPhone = (r.studentId?.userId?.phone || '').toLowerCase();
-      return uName.includes(sTerm) || uPhone.includes(sTerm);
-    });
-  };
-
-  const isSeatOccupiedInTimeSlotOrOverall = (seat: any) => {
-    if (filterFromTime !== 'ALL' && filterToTime !== 'ALL') {
-      return isSeatOccupiedInTimeSlot(seat, filterFromTime, filterToTime);
-    }
-    const rawAssigned = seat.assignedReservations && seat.assignedReservations.length > 0
-      ? seat.assignedReservations
-      : seat.currentReservation?.studentId ? [seat.currentReservation] : [];
-    const activeList = rawAssigned.filter((r: any) => !r.endAt || new Date(r.endAt) > new Date());
-    return seat.status === 'OCCUPIED' || seat.status === 'RESERVED' || activeList.length > 0;
-  };
-
-  const filteredSeats = sortItemsNaturally(
-    seats.filter((s: any) => {
-      if (s.floor !== selectedFloorFilter) return false;
-      if (filterSearchStudent.trim()) {
-        if (!isSeatAssignedToStudent(s, filterSearchStudent)) return false;
-      }
-      return true;
-    }),
-    'seatNumber'
-  );
-
-  const totalSeatsCount = filteredSeats.length;
-  const occupiedSeatsCount = filteredSeats.filter(isSeatOccupiedInTimeSlotOrOverall).length;
-  const availableSeatsCount = totalSeatsCount - occupiedSeatsCount;
-
   return (
     <View style={styles.container}>
       <HamburgerMenu title="Seat Master Configuration" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.headerTitle}>Seat Master Configurator</Text>
-            <Text style={styles.subTitle}>Click any seat to assign active student, change floor, or release</Text>
-          </View>
           <TouchableOpacity
-            style={styles.addBtn}
+            style={[styles.addBtn, { marginTop: 0 }]}
             onPress={() => {
               setFloor(String(selectedFloorFilter));
               setBulkModalVisible(true);
@@ -747,7 +760,14 @@ export default function SeatMasterScreen() {
         </View>
 
         {/* Floor-wise Seat Grid */}
-        {filteredSeats.length === 0 ? (
+        {isFetching ? (
+          <View style={{ paddingVertical: 28, alignItems: 'center' }}>
+            <ActivityIndicator size="large" color="#2563EB" />
+            <Text style={{ fontSize: 12, color: '#64748B', marginTop: 8, fontWeight: '600' }}>
+              Loading Floor {selectedFloorFilter} seats...
+            </Text>
+          </View>
+        ) : filteredSeats.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyText}>No seats match the selected floor, time range, or search query.</Text>
             <TouchableOpacity style={styles.inlineAddBtn} onPress={() => setBulkModalVisible(true)}>
@@ -758,8 +778,8 @@ export default function SeatMasterScreen() {
           <View style={styles.grid}>
             {filteredSeats.map((seat: any) => {
               const isOccupied = isSeatOccupiedInTimeSlotOrOverall(seat);
-              const reservedUser = seat.currentReservation?.studentId?.userId?.fullName;
-              const isSearchedMatch = filterSearchStudent.trim() && isSeatAssignedToStudent(seat, filterSearchStudent);
+              const reservedUser = formatStudentDisplayName(seat.currentReservation?.studentId?.userId?.fullName, 'Reserved');
+              const isSearchedMatch = debouncedFilterSearchStudent.trim() && isSeatAssignedToStudent(seat, debouncedFilterSearchStudent);
               const isChecked = selectedSeatIds.includes(seat._id);
 
               return (
@@ -841,7 +861,7 @@ export default function SeatMasterScreen() {
                     <Text style={{ fontSize: 13, fontWeight: '800', color: '#0F172A', marginBottom: 6 }}>Assigned Active Student(s):</Text>
                     <ScrollView nestedScrollEnabled>
                       {activeList.map((res: any, idx: number) => {
-                        const stName = res.studentId?.userId?.fullName || 'Student';
+                        const stName = formatStudentDisplayName(res.studentId?.userId?.fullName);
                         const stPhone = res.studentId?.userId?.phone || '';
                         const stFrom = res.fromTime ? getTimeSlotLabel(res.fromTime) : '06:00 AM';
                         const stTo = res.toTime ? getTimeSlotLabel(res.toTime) : '11:00 PM';
@@ -956,8 +976,8 @@ export default function SeatMasterScreen() {
                             </View>
                           )}
                           <View style={{ flex: 1 }}>
-                            <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]}>
-                              {st.userId?.fullName || 'Student'}
+                            <Text style={[styles.studentPickerName, isSelected && styles.studentPickerNameActive]} numberOfLines={1}>
+                              {formatStudentDisplayName(st.userId?.fullName)}
                             </Text>
                             <Text style={[styles.studentPickerPhone, isSelected && styles.studentPickerPhoneActive]}>
                               📞 {st.userId?.phone}
@@ -1105,7 +1125,7 @@ export default function SeatMasterScreen() {
                   placeholderTextColor="#64748B"
                 />
 
-                <Text style={styles.label}>Seat Number Prefix (Optional)</Text>
+                <Text style={styles.label}>Seat Number Prefix </Text>
                 <TextInput
                   style={styles.input}
                   value={bulkPrefix}
@@ -1114,7 +1134,7 @@ export default function SeatMasterScreen() {
                   placeholderTextColor="#64748B"
                 />
 
-                <Text style={styles.label}>Starting Number (Optional)</Text>
+                <Text style={styles.label}>Starting Number </Text>
                 <TextInput
                   style={styles.input}
                   keyboardType="numeric"
@@ -1293,7 +1313,7 @@ const styles = StyleSheet.create({
   pillText: { color: '#64748B', fontSize: 13, fontWeight: '700' },
   activePillText: { color: '#FFFFFF', fontWeight: '900' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  seatCard: { width: '48%', backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  seatCard: { flexBasis: '47%', flexGrow: 1, minWidth: 138, backgroundColor: '#FFFFFF', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   seatAvailable: { borderColor: '#10B981' },
   seatOccupied: { borderColor: '#F59E0B' },
   seatTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
@@ -1336,7 +1356,7 @@ const styles = StyleSheet.create({
   studentPickerPhoneActive: { color: '#EFF6FF' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 },
   chipItem: { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#CBD5E1', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  chipItemActive: { backgroundColor: '#1E293B', borderColor: '#1E293B' },
+  chipItemActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
   chipItemText: { fontSize: 11, fontWeight: '600', color: '#334155' },
   chipItemTextActive: { color: '#FFFFFF', fontWeight: '800' },
   input: { backgroundColor: '#F8FAFC', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: '#0F172A', fontSize: 14, borderWidth: 1, borderColor: '#CBD5E1', marginBottom: 12 },

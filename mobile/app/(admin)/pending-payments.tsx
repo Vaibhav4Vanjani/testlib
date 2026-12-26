@@ -10,26 +10,33 @@ import {
   Image,
   Modal,
   RefreshControl,
+  Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { apiRequest } from '../../src/services/api.client';
+import { useAuthStore } from '../../src/store/authStore';
 import { getFullImageUrl } from '../../src/constants/config';
 import { HamburgerMenu } from '../../src/components/HamburgerMenu';
 import { LOCAL_ADMIN_MENU } from '../../src/constants/menuItems';
+import { getFriendlyErrorMessage } from '../../src/utils/errorMessages';
+import { formatStudentDisplayName } from '../../src/utils/formatting';
+import { ErrorStateCard } from '../../src/components/FeedbackStates';
 
 export default function PendingPaymentsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [sendingId, setSendingId] = useState<string | null>(null);
+  const user = useAuthStore((state) => state.user);
   const [inactivatingId, setInactivatingId] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   const { data: dueStudents = [], isLoading, isError, error, refetch, isRefetching } = useQuery({
     queryKey: ['admin-due-payments'],
     queryFn: async () => {
       const res = await apiRequest('/payments/due-payments');
-      if (!res.success) throw new Error(res.error?.message || 'Failed to fetch due student payments');
+      if (!res.success) throw new Error(getFriendlyErrorMessage(res.error, 'load'));
       return res.data || [];
     },
     retry: 1,
@@ -65,10 +72,10 @@ export default function PendingPaymentsScreen() {
                 queryClient.invalidateQueries({ queryKey: ['admin-students'] });
                 queryClient.invalidateQueries({ queryKey: ['admin-metrics'] });
               } else {
-                Alert.alert('Error', res.error?.message || 'Failed to mark inactive');
+                Alert.alert('Unable to Update', getFriendlyErrorMessage(res.error, 'submit'));
               }
             } catch (e: any) {
-              Alert.alert('Error', e?.message || 'Request failed');
+              Alert.alert('Unable to Update', getFriendlyErrorMessage(e, 'submit'));
             } finally {
               setInactivatingId(null);
             }
@@ -78,23 +85,76 @@ export default function PendingPaymentsScreen() {
     );
   };
 
-  const handleSendReminder = async (student: any) => {
+  const formatPhoneForWhatsApp = (rawPhone?: string | null): string | null => {
+    if (!rawPhone) return null;
+    const digits = String(rawPhone).replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) return null;
+    if (digits.length === 10) return `91${digits}`;
+    if (digits.length === 11 && digits.startsWith('0')) return `91${digits.slice(1)}`;
+    return digits;
+  };
+
+  const formatPhoneForDialer = (rawPhone?: string | null): string | null => {
+    if (!rawPhone) return null;
+    const cleaned = String(rawPhone).trim().replace(/[^\d+]/g, '');
+    const digits = cleaned.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) return null;
+    return cleaned.startsWith('+') ? cleaned : digits;
+  };
+
+  const handleOpenWhatsApp = async (student: any) => {
+    const waPhone = formatPhoneForWhatsApp(student.studentPhone);
+    if (!waPhone) {
+      Alert.alert(
+        'Phone Number Unavailable',
+        'This student does not have a valid registered mobile number for WhatsApp.'
+      );
+      return;
+    }
+
+    const displayName = formatStudentDisplayName(student.studentName, 'Student');
+    const cachedMetrics = queryClient.getQueryData<any>(['admin-metrics']);
+    const libraryName = String(
+      student.libraryName || user?.libraryName || cachedMetrics?.libraryName || ''
+    ).trim();
+    const rawAmount = Number(student.amount);
+    const amountPart =
+      !isNaN(rawAmount) && rawAmount > 0 ? ` of ₹${rawAmount.toLocaleString('en-IN')}` : '';
+    const fromPart = libraryName ? ` from ${libraryName}` : '';
+    const contactPart = libraryName || 'the institution';
+    const message = `Hello ${displayName}, this is a friendly reminder${fromPart} that your payment${amountPart} is currently pending. Kindly complete the outstanding payment at your earliest convenience. For any queries, please contact ${contactPart}. Thank you.`;
+    const encodedMsg = encodeURIComponent(message);
+    const nativeUrl = `whatsapp://send?phone=${waPhone}&text=${encodedMsg}`;
+    const webFallbackUrl = `https://wa.me/${waPhone}?text=${encodedMsg}`;
+
     try {
-      setSendingId(student._id);
-      const res = await apiRequest(`/payments/send-reminder/${student._id}`, 'POST');
-      if (res.success) {
+      await Linking.openURL(nativeUrl);
+    } catch {
+      try {
+        await Linking.openURL(webFallbackUrl);
+      } catch {
         Alert.alert(
-          'Notification Sent! 🔔',
-          `Payment reminder notification has been sent to ${student.studentName} (${student.studentPhone}).`
+          'WhatsApp Unavailable',
+          'Unable to open WhatsApp or a web browser on this device.'
         );
-        queryClient.invalidateQueries({ queryKey: ['admin-due-payments'] });
-      } else {
-        Alert.alert('Notification Error', res.error?.message || 'Failed to send notification');
       }
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to send reminder notification');
-    } finally {
-      setSendingId(null);
+    }
+  };
+
+  const handleOpenDialer = async (student: any) => {
+    const dialPhone = formatPhoneForDialer(student.studentPhone);
+    if (!dialPhone) {
+      Alert.alert(
+        'Phone Number Unavailable',
+        'This student does not have a valid registered mobile number to call.'
+      );
+      return;
+    }
+
+    try {
+      await Linking.openURL(`tel:${dialPhone}`);
+    } catch {
+      Alert.alert('Dialer Unavailable', 'Unable to open the phone dialer on this device.');
     }
   };
 
@@ -110,12 +170,12 @@ export default function PendingPaymentsScreen() {
     return (
       <View style={styles.container}>
         <HamburgerMenu title="Pending Payments" role="LIBRARY_ADMIN" items={LOCAL_ADMIN_MENU} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>⚠️ Unable to Load Due Payments</Text>
-          <Text style={styles.errorText}>{(error as Error)?.message || 'Request failed or timed out.'}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()}>
-            <Text style={styles.retryText}>🔄 Retry Loading</Text>
-          </TouchableOpacity>
+        <View style={{ padding: 16 }}>
+          <ErrorStateCard
+            title="Unable to Load Due Payments"
+            message={getFriendlyErrorMessage(error, 'load')}
+            onRetry={() => { refetch(); }}
+          />
         </View>
       </View>
     );
@@ -129,26 +189,6 @@ export default function PendingPaymentsScreen() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} />}
       >
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.headerTitle}>Pending Student Payments</Text>
-            <Text style={styles.subTitle}>Students whose plan due date has passed without approved payment</Text>
-          </View>
-        </View>
-
-        {/* Switch to Payment Approval Screen Banner */}
-        <TouchableOpacity
-          style={styles.switchBanner}
-          onPress={() => router.push('/(admin)/payment-approvals')}
-          activeOpacity={0.8}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={styles.switchBannerTitle}>💳 Review Payment Submissions</Text>
-            <Text style={styles.switchBannerSub}>Approve or reject student manual QR payment proofs</Text>
-          </View>
-          <Text style={styles.switchBannerArrow}>➔</Text>
-        </TouchableOpacity>
-
         {dueList.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>🎉</Text>
@@ -169,18 +209,26 @@ export default function PendingPaymentsScreen() {
             const daysOverdue = dueDayStart
               ? Math.max(0, Math.floor((startOfToday.getTime() - dueDayStart.getTime()) / (1000 * 60 * 60 * 24)))
               : 0;
-            const photoUrl = getFullImageUrl(student.profilePicture || student.profilePictureUrl);
+            const photoUrl = getFullImageUrl(student.profilePictureUrl || student.profilePicture);
+            const imgKey = `${student._id}:${photoUrl || ''}`;
+            const canShowPhoto = !!photoUrl && !failedImages[imgKey];
 
             return (
               <View key={student._id} style={styles.card}>
                 <View style={styles.cardHeader}>
                   <TouchableOpacity
-                    disabled={!photoUrl}
-                    onPress={() => photoUrl && setLightboxUrl(photoUrl)}
+                    disabled={!canShowPhoto}
+                    onPress={() => canShowPhoto && setLightboxUrl(photoUrl!)}
                     style={{ marginRight: 10 }}
                   >
-                    {photoUrl ? (
-                      <Image source={{ uri: photoUrl }} style={{ width: 42, height: 42, borderRadius: 21 }} />
+                    {canShowPhoto ? (
+                      <Image
+                        source={{ uri: photoUrl! }}
+                        style={{ width: 42, height: 42, borderRadius: 21 }}
+                        onError={() =>
+                          setFailedImages((prev) => (prev[imgKey] ? prev : { ...prev, [imgKey]: true }))
+                        }
+                      />
                     ) : (
                       <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFF6FF', justifyContent: 'center', alignItems: 'center' }}>
                         <Text style={{ fontWeight: '800', color: '#2563EB' }}>{(student.studentName || 'S').charAt(0).toUpperCase()}</Text>
@@ -188,7 +236,7 @@ export default function PendingPaymentsScreen() {
                     )}
                   </TouchableOpacity>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.studentName}>{student.studentName}</Text>
+                    <Text style={styles.studentName} numberOfLines={2}>{formatStudentDisplayName(student.studentName)}</Text>
                     <Text style={styles.studentMeta}>Card: {student.studentIdCardNo} • 📞 {student.studentPhone}</Text>
                   </View>
                   <View style={[styles.statusBadge, styles.badgeOverdue]}>
@@ -215,28 +263,32 @@ export default function PendingPaymentsScreen() {
                   <Text style={styles.amountText}>₹{student.amount}</Text>
                 </View>
 
-                <View style={[styles.actionRow, { flexDirection: 'row', gap: 8 }]}>
+                <View style={styles.actionColumn}>
+                  <View style={styles.contactBtnRow}>
+                    <TouchableOpacity
+                      style={styles.whatsappBtn}
+                      onPress={() => handleOpenWhatsApp(student)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.whatsappBtnText}>💬 WhatsApp</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.callBtn}
+                      onPress={() => handleOpenDialer(student)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.callBtnText}>📞 Call</Text>
+                    </TouchableOpacity>
+                  </View>
+
                   <TouchableOpacity
-                    style={[styles.notifyBtn, { flex: 1 }, sendingId === student._id && styles.btnDisabled]}
-                    disabled={sendingId === student._id}
-                    onPress={() => handleSendReminder(student)}
-                    activeOpacity={0.8}
-                  >
-                    {sendingId === student._id ? (
-                      <ActivityIndicator color="#FFFFFF" size="small" />
-                    ) : (
-                      <Text style={styles.notifyBtnText}>🔔 Send Reminder</Text>
-                    )}
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      { backgroundColor: '#FEE2E2', borderWidth: 1, borderColor: '#FCA5A5', paddingHorizontal: 12, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-                      inactivatingId === student._id && styles.btnDisabled,
-                    ]}
+                    style={[styles.inactivateBtn, inactivatingId === student._id && styles.btnDisabled]}
                     disabled={inactivatingId === student._id}
                     onPress={() => handleMarkInactive(student)}
+                    activeOpacity={0.8}
                   >
-                    <Text style={{ color: '#DC2626', fontWeight: '800', fontSize: 12 }}>
+                    <Text style={styles.inactivateBtnText}>
                       {inactivatingId === student._id ? 'Wait...' : '🚫 Mark Inactive'}
                     </Text>
                   </TouchableOpacity>
@@ -247,15 +299,21 @@ export default function PendingPaymentsScreen() {
         )}
       </ScrollView>
 
-      <Modal visible={!!lightboxUrl} transparent animationType="fade" onRequestClose={() => setLightboxUrl(null)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.9)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <TouchableOpacity
-            onPress={() => setLightboxUrl(null)}
-            style={{ alignSelf: 'flex-end', backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8, marginBottom: 12 }}
-          >
-            <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>✕ Close</Text>
-          </TouchableOpacity>
-          {lightboxUrl ? <Image source={{ uri: lightboxUrl }} style={{ width: '100%', height: 360, borderRadius: 12 }} resizeMode="contain" /> : null}
+      <Modal visible={!!lightboxUrl} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setLightboxUrl(null)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(10, 15, 28, 0.96)' }}>
+          <SafeAreaView style={{ flex: 1, justifyContent: 'space-between', padding: 16 }} edges={['top', 'bottom', 'left', 'right']}>
+            <View style={{ alignItems: 'flex-end' }}>
+              <TouchableOpacity
+                onPress={() => setLightboxUrl(null)}
+                style={{ backgroundColor: '#DC2626', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>✕ Close</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              {lightboxUrl ? <Image source={{ uri: lightboxUrl }} style={{ width: '100%', height: '100%' }} resizeMode="contain" /> : null}
+            </View>
+          </SafeAreaView>
         </View>
       </Modal>
     </View>
@@ -335,8 +393,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: {
-    backgroundColor: '#1E293B',
-    borderColor: '#1E293B',
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
   },
   tabText: {
     fontSize: 12,
@@ -443,20 +501,57 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#16A34A',
   },
-  actionRow: {
+  actionColumn: {
     marginTop: 12,
+    gap: 8,
   },
-  notifyBtn: {
-    backgroundColor: '#2563EB',
-    paddingVertical: 12,
+  contactBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  whatsappBtn: {
+    flex: 1,
+    backgroundColor: '#16A34A',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  notifyBtnText: {
+  whatsappBtnText: {
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 13,
+  },
+  callBtn: {
+    flex: 1,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callBtnText: {
+    color: '#1D4ED8',
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  inactivateBtn: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inactivateBtnText: {
+    color: '#DC2626',
+    fontWeight: '800',
+    fontSize: 12.5,
   },
   btnDisabled: {
     opacity: 0.6,
