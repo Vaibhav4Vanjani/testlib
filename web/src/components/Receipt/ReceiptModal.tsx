@@ -33,9 +33,6 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const receiptNo = formatReceiptNumber(receiptData.receiptId);
   const libName = cleanReceiptValue(receiptData.libraryName) || 'NextLib Study Centre';
-  const libCode = cleanReceiptValue(receiptData.libraryCode);
-  const libAddress = cleanReceiptValue(receiptData.libraryAddress);
-  const libPhone = cleanReceiptValue(receiptData.libraryPhone);
   const cleanPhone = cleanReceiptValue(receiptData.phone);
   const cleanAadhar = cleanReceiptValue(receiptData.aadharNumber);
   const cleanSeat = cleanFacilityValue(receiptData.seatNumber);

@@ -579,9 +579,6 @@ export function printReceiptHtml(data: IReceiptData): void {
   if (!printWindow) return;
 
   const receiptNo = formatReceiptNumber(data.receiptId);
-  const cleanCode = cleanReceiptValue(data.libraryCode);
-  const cleanAddr = cleanReceiptValue(data.libraryAddress);
-  const cleanLibPhone = cleanReceiptValue(data.libraryPhone);
   const cleanPhone = cleanReceiptValue(data.phone);
   const cleanAadhar = cleanReceiptValue(data.aadharNumber);
   const cleanSeat = cleanFacilityValue(data.seatNumber);
